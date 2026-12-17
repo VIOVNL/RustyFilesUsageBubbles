@@ -17,12 +17,15 @@ sealed unsafe class TooltipWindow : IDisposable
     static bool _registered;
     static TooltipWindow? _self;
 
-    nint _hwnd;
+    nint _hwnd, _layerDc, _layerDib, _layerOld;
     IslandWindow? _anchor;
     int _bubble = -1;
     MonitorInfo2? _monitor;
     float _scale = 1f;
-    int _w, _h;
+    int _w, _h, _x, _y, _layerW, _layerH, _maskW, _maskH;
+    float _maskScale;
+    uint* _layerBits;
+    byte[] _mask = [];
     readonly PanelPainter _painter = new();
 
     public bool Visible => _hwnd != 0 && _anchor != null && IsWindowVisible(_hwnd) != 0;
@@ -32,10 +35,10 @@ sealed unsafe class TooltipWindow : IDisposable
         _self = this;
         if (!_registered)
         {
-            PluginApp.Register(ClassName, &Proc, CS_DROPSHADOW);
+            PluginApp.Register(ClassName, &Proc);
             _registered = true;
         }
-        const uint ex = WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+        const uint ex = WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
         _hwnd = CreateWindowEx(ex, ClassName, "Usage Bubbles", WS_POPUP, 0, 0, 1, 1, 0, 0, PluginApp.Instance, 0);
     }
 
@@ -47,6 +50,7 @@ sealed unsafe class TooltipWindow : IDisposable
         _anchor = anchor;
         _bubble = bubble;
         _monitor = monitor;
+        SetWindowPos(_hwnd, (nint)(-1), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         PlaceAndPaint();
         ShowWindow(_hwnd, SW_SHOWNOACTIVATE);
         SetTimer(_hwnd, TickTimer, 200, 0); // keeps the little clock and the remaining time ticking
@@ -83,21 +87,64 @@ sealed unsafe class TooltipWindow : IDisposable
         var glass = anchor.Glass;
         var work = new ScreenRect(mon.WorkLeft, mon.WorkTop, mon.WorkRight, mon.WorkBottom);
         int gap = (int)MathF.Round(8f * _scale);
-        int x = bubble.L + (bubble.Width - _w) / 2;
-        x = Math.Clamp(x, work.L + gap, Math.Max(work.L + gap, work.R - _w - gap));
-        int y = glass.T - _h - gap;
-        if (y < work.T + 4) y = glass.B + gap;
-        SetWindowPos(_hwnd, (nint)(-1), x, y, _w, _h, SWP_NOACTIVATE | SWP_NOOWNERZORDER);
-        int corner = Math.Max(4, (int)MathF.Round(24f * _scale));
-        nint region = CreateRoundRectRgn(0, 0, _w + 1, _h + 1, corner * 2, corner * 2);
-        if (region != 0) SetWindowRgn(_hwnd, region, 1);
+        _x = bubble.L + (bubble.Width - _w) / 2;
+        _x = Math.Clamp(_x, work.L + gap, Math.Max(work.L + gap, work.R - _w - gap));
+        _y = glass.T - _h - gap;
+        if (_y < work.T + 4) _y = glass.B + gap;
+        _y = Math.Clamp(_y, work.T + 4, Math.Max(work.T + 4, work.B - _h - 4));
         _painter.Resize(_w, _h, _scale);
-        Redraw();
+        Present();
     }
 
-    void Redraw()
+    /// <summary>Makes the layered picture the size of the card, if it is not already.</summary>
+    void EnsureLayer()
     {
-        if (_hwnd != 0) RedrawWindow(_hwnd, null, 0, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
+        if (_layerDc != 0 && _layerW == _w && _layerH == _h) return;
+        FreeLayer();
+        var info = new BITMAPINFO { Size = 40, Width = _w, Height = -_h, Planes = 1, Bits = 32 };
+        void* bits;
+        _layerDc = CreateCompatibleDC(0);
+        _layerDib = CreateDIBSection(_layerDc, &info, 0, &bits, 0, 0);
+        if (_layerDib == 0) { FreeLayer(); return; }
+        _layerOld = SelectObject(_layerDc, _layerDib);
+        _layerBits = (uint*)bits;
+        (_layerW, _layerH) = (_w, _h);
+    }
+
+    void FreeLayer()
+    {
+        if (_layerDib != 0)
+        {
+            SelectObject(_layerDc, _layerOld);
+            DeleteObject(_layerDib);
+        }
+        if (_layerDc != 0) DeleteDC(_layerDc);
+        _layerDc = _layerDib = _layerOld = 0;
+        _layerBits = null;
+        _layerW = _layerH = 0;
+    }
+
+    /// <summary>
+    /// The coverage of the card's rounded rectangle, one value per pixel. Multiplying the picture by this mask gives the
+    /// silhouette a smooth anti-aliased edge instead of a hard, pixelated window region.
+    /// </summary>
+    void EnsureMask()
+    {
+        if (_maskW == _w && _maskH == _h && _maskScale == _scale && _mask.Length == _w * _h) return;
+        _mask = new byte[_w * _h];
+        (_maskW, _maskH, _maskScale) = (_w, _h, _scale);
+        float r = 24f * _scale, hw = _w / 2f, hh = _h / 2f, ix = hw - r, iy = hh - r;
+        for (int y = 0; y < _h; y++)
+        {
+            float ay = MathF.Abs(y + 0.5f - hh) - iy, oy = MathF.Max(ay, 0f);
+            for (int x = 0; x < _w; x++)
+            {
+                float ax = MathF.Abs(x + 0.5f - hw) - ix, ox = MathF.Max(ax, 0f);
+                float dist = MathF.Sqrt(ox * ox + oy * oy) + MathF.Min(MathF.Max(ax, ay), 0f) - r;
+                float cover = Math.Clamp(0.5f - dist, 0f, 1f);
+                _mask[y * _w + x] = (byte)(cover * 255f + 0.5f);
+            }
+        }
     }
 
     // ---------------------------------------------------------------- content
@@ -175,16 +222,45 @@ sealed unsafe class TooltipWindow : IDisposable
 
     // ---------------------------------------------------------------- painting
 
-    void Paint(nint dc)
+    /// <summary>Draws the card, masks its rounded silhouette and hands it to Windows with per-pixel alpha.</summary>
+    void Present()
     {
-        if (_anchor is not { } anchor) return;
-        var c = Colors(PanelPalette.From(PluginApp.Look), PluginApp.Look.Dark);
-        var p = _painter;
-        p.Begin(c.Card);
-        p.BoxBorder(0.5f, 0.5f, W - 1f, H - 1f, 24f, c.Card, c.Line);
-        if (anchor.VisibleBubble(_bubble) is { } b) DrawCard(p, b, c);
-        p.End();
-        BitBlt(dc, 0, 0, _w, _h, p.Dc, 0, 0, SRCCOPY);
+        if (_hwnd == 0) return;
+        if (_anchor is { } anchor)
+        {
+            var c = Colors(PanelPalette.From(PluginApp.Look), PluginApp.Look.Dark);
+            var p = _painter;
+            p.Begin(c.Card);
+            p.BoxBorder(0f, 0f, W, H, 24f, c.Card, c.Line);
+            if (anchor.VisibleBubble(_bubble) is { } b) DrawCard(p, b, c);
+            p.End();
+        }
+        EnsureLayer();
+        if (_layerDc == 0) return;
+        BitBlt(_layerDc, 0, 0, _w, _h, _painter.Dc, 0, 0, SRCCOPY);
+        EnsureMask();
+        for (int i = 0; i < _mask.Length; i++)
+        {
+            byte a = _mask[i];
+            if (a == 255)
+            {
+                _layerBits[i] |= 0xFF000000;
+                continue;
+            }
+            if (a == 0)
+            {
+                _layerBits[i] = 0;
+                continue;
+            }
+            uint v = _layerBits[i];
+            uint b = (v & 0xFF) * a / 255, g = ((v >> 8) & 0xFF) * a / 255, r = ((v >> 16) & 0xFF) * a / 255;
+            _layerBits[i] = ((uint)a << 24) | (r << 16) | (g << 8) | b;
+        }
+        POINT at = new() { X = _x, Y = _y };
+        SIZE size = new() { W = _w, H = _h };
+        POINT zero = default;
+        var blend = new BLENDFUNCTION { Alpha = 255, Format = AC_SRC_ALPHA };
+        UpdateLayeredWindow(_hwnd, 0, &at, &size, _layerDc, &zero, 0, &blend, ULW_ALPHA);
     }
 
     void DrawCard(PanelPainter p, BubbleState b, CardColors c)
@@ -367,20 +443,16 @@ sealed unsafe class TooltipWindow : IDisposable
             case WM_ERASEBKGND:
                 return 1;
             case WM_PAINT:
-                var ps = new PAINTSTRUCT();
-                nint dc = BeginPaint(h, &ps);
-                if (dc != 0)
-                {
-                    me.Paint(dc);
-                    EndPaint(h, &ps);
-                }
                 return 0;
             case WM_TIMER:
-                if (w == TickTimer && me._anchor != null && me.Visible) me.Redraw();
+                if (w == TickTimer && me._anchor != null && me.Visible) me.Present();
+                return 0;
+            case WM_DPICHANGED:
+                if (me._anchor != null) me.PlaceAndPaint();
                 return 0;
             case WM_SETTINGCHANGE:
             case WM_THEMECHANGED:
-                me.Redraw();
+                me.Present();
                 return 0;
         }
         return DefWindowProc(h, msg, w, l);
@@ -391,6 +463,7 @@ sealed unsafe class TooltipWindow : IDisposable
         if (_self == this) _self = null;
         if (_hwnd != 0) KillTimer(_hwnd, TickTimer);
         _anchor = null;
+        FreeLayer();
         _painter.Free();
         if (_hwnd != 0) DestroyWindow(_hwnd);
         _hwnd = 0;
