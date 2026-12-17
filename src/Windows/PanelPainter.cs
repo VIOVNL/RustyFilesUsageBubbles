@@ -117,6 +117,75 @@ sealed unsafe class PanelPainter
         GdipResetWorldTransform(_graphics);
     }
 
+    /// <summary>
+    /// A cute little analog clock: round face and rim, a coloured arc for how much of the limit's window is left, hour and minute
+    /// hands at the reset time, and an accent second hand on the current time that keeps ticking while the hover card is open.
+    /// </summary>
+    public void Clock(float cx, float cy, float r, DateTimeOffset now, DateTimeOffset? reset, double remainingFraction, uint accent, uint ink, uint face, uint ring)
+    {
+        GdipResetWorldTransform(_graphics);
+        float x = cx * _scale, y = cy * _scale, pr = r * _scale;
+        nint b;
+        GdipCreateSolidFill(0xFF000000 | face, &b);
+        GdipFillEllipse(_graphics, b, x - pr, y - pr, pr * 2, pr * 2);
+        GdipDeleteBrush(b);
+        nint pen;
+        GdipCreatePen1(0xFF000000 | ring, Math.Max(1f, 1.05f * _scale), 0, &pen);
+        GdipDrawEllipse(_graphics, pen, x - pr, y - pr, pr * 2, pr * 2);
+        GdipDeletePen(pen);
+
+        if (reset != null && remainingFraction > 0.004 && remainingFraction < 0.999)
+        {
+            nint path;
+            GdipCreatePath(FillModeWinding, &path);
+            float ar = pr * 0.80f;
+            GdipAddPathArc(path, x - ar, y - ar, ar * 2, ar * 2, -90f, (float)(360.0 * Math.Clamp(remainingFraction, 0.0, 1.0)));
+            GdipCreatePen1(0xFF000000 | accent, Math.Max(1f, 1.5f * _scale), 0, &pen);
+            GdipDrawPath(_graphics, pen, path);
+            GdipDeletePen(pen);
+            GdipDeletePath(path);
+        }
+
+        // four friendly hour dots
+        nint dot;
+        GdipCreateSolidFill(0xFF000000 | ring, &dot);
+        for (int i = 0; i < 4; i++)
+        {
+            double a = (i * 90 - 90) * Math.PI / 180;
+            float tx = x + (float)Math.Cos(a) * pr * 0.66f, ty = y + (float)Math.Sin(a) * pr * 0.66f, dr = Math.Max(0.55f, 0.65f * _scale);
+            GdipFillEllipse(_graphics, dot, tx - dr, ty - dr, dr * 2, dr * 2);
+        }
+        GdipDeleteBrush(dot);
+
+        var target = (reset ?? now).ToLocalTime();
+        double hour = target.Hour % 12 + target.Minute / 60.0 + target.Second / 3600.0;
+        double minute = target.Minute + (target.Second + target.Millisecond / 1000.0) / 60.0;
+        Hand(x, y, hour * 30 - 90, pr * 0.38f, Math.Max(1f, 1.45f * _scale), ink);
+        Hand(x, y, minute * 6 - 90, pr * 0.55f, Math.Max(0.9f, 1.15f * _scale), ink);
+        var cur = now.ToLocalTime();
+        double second = cur.Second + cur.Millisecond / 1000.0;
+        Hand(x, y, second * 6 - 90, pr * 0.62f, Math.Max(0.7f, 0.85f * _scale), accent);
+        GdipCreateSolidFill(0xFF000000 | accent, &b);
+        float cr = Math.Max(0.8f, 0.85f * _scale);
+        GdipFillEllipse(_graphics, b, x - cr, y - cr, cr * 2, cr * 2);
+        GdipDeleteBrush(b);
+        GdipResetWorldTransform(_graphics);
+
+        void Hand(float x0, float y0, double deg, float len, float width, uint color)
+        {
+            double rad = deg * Math.PI / 180;
+            float x1 = x0 + (float)Math.Cos(rad) * len, y1 = y0 + (float)Math.Sin(rad) * len;
+            nint path;
+            GdipCreatePath(FillModeWinding, &path);
+            GdipAddPathLine(path, x0, y0, x1, y1);
+            nint hp;
+            GdipCreatePen1(0xFF000000 | color, width, 0, &hp);
+            GdipDrawPath(_graphics, hp, path);
+            GdipDeletePen(hp);
+            GdipDeletePath(path);
+        }
+    }
+
     public void ClipX(float from, float to) => GdipSetClipRect(_graphics, Px(from), 0, Math.Max(0, Px(to) - Px(from)), _h, 0);
 
     public void NoClip() => GdipResetClip(_graphics);

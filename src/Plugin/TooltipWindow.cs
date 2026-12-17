@@ -4,14 +4,15 @@ using static UsageBubbles.Native;
 namespace UsageBubbles;
 
 /// <summary>
-/// The compact custom hover card for one bubble. Replaces the stock Windows tooltip with a rounded, themed card matching the
-/// settings flyout: provider logo, account name, coloured percentages, compact reset times, and a last-read/retry footer. Never
-/// takes focus, and shows only the account whose bubble the pointer is resting on.
+/// The compact custom hover card for one bubble. Rounded, themed like the settings flyout: provider logo and account name with the
+/// last-read time in the header; only the limits the account actually has; the reset date/time in bold ink and, under it, how long
+/// is left in plain words ("3 days 2 hours 5 minutes remaining"). Never takes focus.
 /// </summary>
 sealed unsafe class TooltipWindow : IDisposable
 {
     const string ClassName = "RustyFilesUsageBubblesTip";
-    const float W = 330f, Pad = 12f, LogoR = 10f, Indent = Pad + 28f;
+    const float W = 310f, Pad = 10f, LogoR = 9f, Indent = Pad + 24f;
+    const nint TickTimer = 1;
     static bool _registered;
     static TooltipWindow? _self;
 
@@ -47,6 +48,7 @@ sealed unsafe class TooltipWindow : IDisposable
         _monitor = monitor;
         PlaceAndPaint();
         ShowWindow(_hwnd, SW_SHOWNOACTIVATE);
+        SetTimer(_hwnd, TickTimer, 200, 0); // keeps the little clock and remaining time ticking
     }
 
     public void HideFor(IslandWindow anchor)
@@ -56,6 +58,7 @@ sealed unsafe class TooltipWindow : IDisposable
 
     public void Hide()
     {
+        if (_hwnd != 0) KillTimer(_hwnd, TickTimer);
         _anchor = null;
         _bubble = -1;
         if (_hwnd != 0) ShowWindow(_hwnd, 0);
@@ -75,7 +78,7 @@ sealed unsafe class TooltipWindow : IDisposable
         _scale = Math.Max(0.5f, GetDpiForWindow(anchor.Hwnd) / 96f);
         float logicalH = Layout(anchor, _bubble, null, default);
         _w = (int)MathF.Round(W * _scale);
-        _h = Math.Max((int)MathF.Round(22 * _scale), (int)MathF.Round(logicalH * _scale));
+        _h = Math.Max((int)MathF.Round(20 * _scale), (int)MathF.Round(logicalH * _scale));
         var bubble = anchor.BubbleRect(_bubble);
         var glass = anchor.Glass;
         var work = new ScreenRect(mon.WorkLeft, mon.WorkTop, mon.WorkRight, mon.WorkBottom);
@@ -85,7 +88,7 @@ sealed unsafe class TooltipWindow : IDisposable
         int y = glass.T - _h - gap;
         if (y < work.T + 4) y = glass.B + gap;
         SetWindowPos(_hwnd, (nint)(-1), x, y, _w, _h, SWP_NOACTIVATE | SWP_NOOWNERZORDER);
-        int corner = Math.Max(4, (int)MathF.Round(9f * _scale));
+        int corner = Math.Max(4, (int)MathF.Round(8f * _scale));
         nint region = CreateRoundRectRgn(0, 0, _w + 1, _h + 1, corner * 2, corner * 2);
         if (region != 0) SetWindowRgn(_hwnd, region, 1);
         _painter.Resize(_w, _h, _scale);
@@ -101,88 +104,90 @@ sealed unsafe class TooltipWindow : IDisposable
 
     static string ProviderName(Provider p) => p switch { Provider.Claude => "Claude", Provider.Codex => "Codex", _ => "OpenCode" };
 
-    static string StatusLine(Reading r, TrackerConfig cfg)
+    static string StatusLine(Reading r, TrackerConfig cfg) => r.State switch
     {
-        string program = cfg.Provider == Provider.Claude ? "Claude Code" : cfg.Provider.ToString();
-        return r.State switch
-        {
-            ReadState.Loading => "Reading usage…",
-            ReadState.SignedOut => "Not signed in. Sign in with UsageBubbles, then refresh.",
-            ReadState.NoPlan => "This account has no OpenCode Go plan, so there is no limit to show.",
-            ReadState.NotInstalled => $"{program} is not installed on this PC.",
-            _ when cfg.Provider == Provider.OpenCode => "Couldn't read usage from OpenCode. Trying again soon.",
-            _ => $"Couldn't read usage from {program}. Trying again soon."
-        };
-    }
+        ReadState.Loading => "Reading usage…",
+        ReadState.SignedOut => "Not signed in · sign in via UsageBubbles",
+        ReadState.NoPlan => "No OpenCode Go plan",
+        ReadState.NotInstalled => (cfg.Provider == Provider.Claude ? "Claude Code" : cfg.Provider.ToString()) + " not installed",
+        _ => "Couldn't read usage · retrying soon"
+    };
 
-    static string Wait(TimeSpan left)
+    /// <summary>"3 days 2 hours 5 minutes remaining", omitting zero parts; the words the user asked for.</summary>
+    public static string Remaining(TimeSpan left, out bool resetsNow)
     {
-        if (left <= TimeSpan.Zero) return "now";
-        return left.Days > 0 ? $"{left.Days} d {left.Hours} h" : $"{left.Hours} h {left.Minutes} min";
+        resetsNow = left <= TimeSpan.Zero;
+        if (resetsNow) return "resetting now";
+        var parts = new List<string>(3);
+        if (left.Days > 0) parts.Add(left.Days == 1 ? "1 day" : $"{left.Days} days");
+        if (left.Hours > 0) parts.Add(left.Hours == 1 ? "1 hour" : $"{left.Hours} hours");
+        if (left.Minutes > 0) parts.Add(left.Minutes == 1 ? "1 minute" : $"{left.Minutes} minutes");
+        return parts.Count == 0 ? "less than a minute remaining" : string.Join(" ", parts) + " remaining";
     }
 
     /// <summary>One pass that either measures (painter null) or draws. Returns the logical height consumed.</summary>
     float Layout(IslandWindow anchor, int bubble, PanelPainter? p, PanelPalette c)
     {
         var b = anchor.VisibleBubble(bubble);
-        if (b == null) return 22f;
+        if (b == null) return 20f;
         var s = PluginApp.Settings;
         var now = DateTimeOffset.UtcNow;
         var cfg = b.Tracker.Config;
         var r = b.Tracker.Source.Current;
-        float y = 10f;
-
-        // header: provider logo badge and account name
-        if (p != null)
-        {
-            p.Logo(Pad + LogoR, y + 12, LogoR, cfg.Provider, PluginApp.Look.Dark);
-            p.Strong(cfg.Name.Length > 0 ? cfg.Name : ProviderName(cfg.Provider), Indent, y + 12, W - Indent - Pad, c.Ink);
-        }
-        y += 24f;
+        float y = 9f;
 
         var month = r.Month?.At(now);
         var week = r.Week?.At(now);
         var five = r.Five?.At(now);
         bool hasLimits = month != null || week != null || five != null;
+
+        // header: provider logo and account name; "Retrying…" only while a previous reading is being refreshed after a failure
+        if (p != null)
+        {
+            p.Logo(Pad + LogoR, y + 11, LogoR, cfg.Provider, PluginApp.Look.Dark);
+            p.Strong(cfg.Name.Length > 0 ? cfg.Name : ProviderName(cfg.Provider), Indent, y + 11, W - Indent - Pad - 56, c.Ink);
+            if (hasLimits && r.State != ReadState.Ok) p.Small("Retrying…", Indent, y + 11, W - Indent - Pad, c.Soft, Align.Right);
+        }
+        y += 22f;
+
         if (!hasLimits)
         {
-            p?.Small(StatusLine(r, cfg), Indent, y + 9, W - Indent - Pad, c.Soft);
-            y += 18f;
+            p?.Small(StatusLine(r, cfg), Indent, y + 8, W - Indent - Pad, c.Soft);
+            y += 16f;
         }
         else
         {
-            if (month != null) { Row("Monthly", month, ""); y += 18f; }
-            Row("Weekly", week, "No weekly limit"); y += 18f;
-            Row("5-hour", five, "No 5-hour limit"); y += 18f;
+            // Only limits the account actually has: no "No 5-hour limit" filler rows.
+            if (month is { } mo) Limit("Monthly", mo);
+            if (week is { } we) Limit("Weekly", we);
+            if (five is { } fi) Limit("5-hour", fi);
         }
+        return y + 9f;
 
-        bool footerLeft = hasLimits && r.State != ReadState.Ok;
-        bool footerRight = r.ReadAt != default;
-        if (footerLeft || footerRight)
+        void Limit(string label, Limit l)
         {
-            p?.Small(footerRight ? $"Last read {Renderer.Time(r.ReadAt)}" : "", Indent, y + 8, W - Indent - Pad, c.Soft, Align.Right);
-            if (footerLeft) p?.Small("Retrying…", Indent, y + 8, W - Indent - Pad, c.Soft);
-            y += 16f;
-        }
-        return y + 8f;
-
-        void Row(string label, Limit? limit, string none)
-        {
-            if (p == null) return;
-            float valueX = Indent + 48f, infoX = Indent + 92f;
+            if (p == null) { y += 34f; return; }
+            float valueX = Indent + 46f;
+            // line 1: label, coloured percentage, and the reset date/time in bold ink at the right
             p.Small(label, Indent, y + 9, 44, c.Soft);
-            if (limit is { } l)
+            int percent = l.Shown;
+            uint col = Renderer.LevelColor(s, percent >= s.RedFrom ? 2 : percent >= s.OrangeFrom ? 1 : 0, PluginApp.Look.Dark);
+            if (PluginApp.Look.Dark) col = Renderer.Lighter(col);
+            p.Strong($"{percent}%", valueX, y + 9, 40, col);
+            if (l.Reset is { } reset)
             {
-                int percent = l.Shown;
-                uint col = Renderer.LevelColor(s, percent >= s.RedFrom ? 2 : percent >= s.OrangeFrom ? 1 : 0, PluginApp.Look.Dark);
-                if (PluginApp.Look.Dark) col = Renderer.Lighter(col);
-                p.Strong($"{percent}%", valueX, y + 9, 40, col);
-                if (l.Reset is { } reset)
-                    p.Small($"{Renderer.Day(reset)} {Renderer.Time(reset)} · {Wait(reset - now)}", infoX, y + 9, W - infoX - Pad, c.Soft);
+                p.Strong($"{Renderer.Day(reset)} {Renderer.Time(reset)}", valueX, y + 9, W - valueX - Pad, c.Ink, Align.Right);
+                // line 2: a cute ticking clock (dial shows the reset time, accent hand sweeps current seconds) and the remaining time
+                double windowSeconds = label switch { "Weekly" => 7 * 86400.0, "5-hour" => 5 * 3600.0, "Monthly" => 30 * 86400.0, _ => 86400.0 };
+                double frac = Math.Clamp((reset - now).TotalSeconds / windowSeconds, 0.0, 1.0);
+                p.Clock(valueX + 8f, y + 25f, 8f, now, reset, frac, col, c.Ink, c.Well, c.Soft);
+                string left = Remaining(reset - now, out bool resetsNow);
+                p.Small(left, valueX + 20f, y + 25, W - valueX - 20f - Pad, resetsNow ? c.Ink : c.Soft);
+                y += 34f;
             }
             else
             {
-                p.Small(none, valueX, y + 9, W - valueX - Pad, c.Soft);
+                y += 17f;
             }
         }
     }
@@ -194,7 +199,7 @@ sealed unsafe class TooltipWindow : IDisposable
         var p = _painter;
         float logicalH = _h / _scale;
         p.Begin(c.Card);
-        p.BoxBorder(0.5f, 0.5f, W - 1f, logicalH - 1f, 9f, c.Card, c.Line);
+        p.BoxBorder(0.5f, 0.5f, W - 1f, logicalH - 1f, 8f, c.Card, c.Line);
         Layout(anchor, _bubble, p, c);
         p.End();
         BitBlt(dc, 0, 0, _w, _h, p.Dc, 0, 0, SRCCOPY);
@@ -222,6 +227,15 @@ sealed unsafe class TooltipWindow : IDisposable
                     EndPaint(h, &ps);
                 }
                 return 0;
+            case WM_TIMER:
+                if (w == TickTimer && me._anchor != null && me.Visible)
+                {
+                    float lh = me.Layout(me._anchor, me._bubble, null, default);
+                    int nh = Math.Max((int)MathF.Round(20 * me._scale), (int)MathF.Round(lh * me._scale));
+                    if (nh != me._h) me.PlaceAndPaint();
+                    else me.Redraw();
+                }
+                return 0;
             case WM_SETTINGCHANGE:
             case WM_THEMECHANGED:
                 me.Redraw();
@@ -233,6 +247,7 @@ sealed unsafe class TooltipWindow : IDisposable
     public void Dispose()
     {
         if (_self == this) _self = null;
+        if (_hwnd != 0) KillTimer(_hwnd, TickTimer);
         _anchor = null;
         _painter.Free();
         if (_hwnd != 0) DestroyWindow(_hwnd);

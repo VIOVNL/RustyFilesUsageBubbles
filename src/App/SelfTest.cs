@@ -23,6 +23,7 @@ static class SelfTest
             TestPlacement();
             TestKeys();
             TestMaterial();
+            TestTooltip();
         }
         catch (Exception e)
         {
@@ -232,5 +233,20 @@ static class SelfTest
                 Check((dst[0] >> 24) == 0, "material: solid pill also has transparent corners");
             }
         }
+    }
+
+    static void TestTooltip()
+    {
+        Eq(TooltipWindow.Remaining(TimeSpan.FromDays(3) + TimeSpan.FromHours(2) + TimeSpan.FromMinutes(5), out bool now1),
+            "3 days 2 hours 5 minutes remaining", "tooltip: remaining time in full words");
+        Check(!now1, "tooltip: future time is not resetting now");
+        Eq(TooltipWindow.Remaining(TimeSpan.FromDays(1) + TimeSpan.FromHours(1) + TimeSpan.FromMinutes(1), out _),
+            "1 day 1 hour 1 minute remaining", "tooltip: singular units");
+        Eq(TooltipWindow.Remaining(TimeSpan.FromDays(6) + TimeSpan.FromHours(23), out _),
+            "6 days 23 hours remaining", "tooltip: zero minutes are omitted");
+        Eq(TooltipWindow.Remaining(TimeSpan.FromSeconds(30), out _),
+            "less than a minute remaining", "tooltip: under a minute");
+        Eq(TooltipWindow.Remaining(TimeSpan.FromSeconds(-5), out bool now2), "resetting now", "tooltip: past reset says resetting now");
+        Check(now2, "tooltip: past reset flagged");
     }
 }

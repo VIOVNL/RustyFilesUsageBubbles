@@ -14,7 +14,7 @@ Right-click the island, then **Settings**:
 
 - **Its own island** on the left of the Dock's right island on every monitor that has a Dock. It uses the Dock's side-island height (including *side islands as tall as the Dock*), size, corner radius and gap, and it moves and resizes with the right island.
 - **Your UsageBubbles accounts**: Claude, Codex and OpenCode, read by UsageBubbles' own readers from the same `.usage-bubbles\settings.json`. Each account is a live bubble with liquid, waves, drops and provider logo.
-- **Custom hover card**: rest the pointer on a bubble for a moment to see a compact, theme-matched card for that account only (provider logo, coloured percentages, reset times, last read and retry status) instead of the stock Windows tooltip. The settings flyout's account list uses the same provider logos.
+- **Custom hover card**: rest the pointer on a bubble for a moment to see a compact, theme-matched card for that account only: provider logo, account name, only the limits the account actually has, coloured percentages, the reset date/time in bold, a cute ticking analog clock and the remaining time in words such as "3 days 2 hours 5 minutes remaining". The clock and countdown keep ticking while the card is open. The settings flyout's account list uses the same provider logos.
 - **UsageBubbles settings in it**: right-click the island and choose **Settings**. The flyout grows above the island and has:
   - Show the 5-hour limit
   - which accounts appear on the island (they all stay in UsageBubbles)
