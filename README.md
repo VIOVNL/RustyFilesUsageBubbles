@@ -14,7 +14,7 @@ Right-click the island, then **Settings**:
 
 - **Its own island** on the left of the Dock's right island on every monitor that has a Dock. It uses the Dock's side-island height (including *side islands as tall as the Dock*), size, corner radius and gap, and it moves and resizes with the right island.
 - **Your UsageBubbles accounts**: Claude, Codex and OpenCode, read by UsageBubbles' own readers from the same `.usage-bubbles\settings.json`. Each account is a live bubble with liquid, waves, drops and provider logo.
-- **Custom hover card**: rest the pointer on a bubble for a moment to see a compact, theme-matched card for that account only: provider logo, account name, only the limits the account actually has, coloured percentages, the reset date/time in bold, a cute ticking analog clock and the remaining time in words such as "3 days 2 hours 5 minutes remaining". The clock and countdown keep ticking while the card is open. The settings flyout's account list uses the same provider logos.
+- **Custom hover card**: rest the pointer on a bubble for a moment to see a compact square (272 × 272), theme-matched card for that account only: provider logo and account name, a large ticking dial balanced against the coloured percentage, label and progress rail, the reset date/time in bold and the remaining time in words such as "3 days 2 hours 5 minutes remaining". A second limit sits in its own compact row with a mini clock; limits the account does not have are left out. The clock and countdown keep ticking while the card is open. The settings flyout's account list uses the same provider logos.
 - **UsageBubbles settings in it**: right-click the island and choose **Settings**. The flyout grows above the island and has:
   - Show the 5-hour limit
   - which accounts appear on the island (they all stay in UsageBubbles)
@@ -59,7 +59,7 @@ Requirements: 64-bit Windows 10 (1803+) or Windows 11, rustyfiles with its Dock 
 
 - **Right-click the island** › **Settings** opens the settings flyout.
 - **Right-click** › **Refresh now** asks every account for fresh usage immediately.
-- Left-click does nothing; hover shows the detailed usage text.
+- Left-click does nothing; rest the pointer on a bubble to see its square hover card.
 - Click outside the settings flyout (or press Escape) to close it.
 - Changes in the flyout apply immediately and are saved to the same files UsageBubbles uses.
 

@@ -6,12 +6,14 @@ namespace UsageBubbles;
 enum Align { Left, Centre = 1, Right = 2 }
 
 /// <summary>
-/// Draws the settings flyout into a 32-bit picture: shapes first with GDI+, then text with GDI. Positions are logical px at 100 %
-/// scaling; the painter applies the monitor's DPI to everything.
+/// Draws panels and cards into a 32-bit picture: shapes first with GDI+, then text with GDI. Positions are logical px at 100 %
+/// scaling; the painter applies the monitor's DPI to everything. `FontRun` and `Measure` allow mixed fonts on one line (display
+/// numerals in Bahnschrift beside UI text), which the square hover card uses for its countdowns.
 /// </summary>
 sealed unsafe class PanelPainter
 {
     readonly List<(string Text, RECT Box, nint Font, uint Color, Align Align)> _texts = [];
+    readonly Dictionary<(bool Display, int HalfPoints, int Weight), nint> _runFonts = [];
     nint _bitmap, _old, _graphics;
     nint _normal, _small, _strong, _title;
     float _scale;
@@ -39,6 +41,39 @@ sealed unsafe class PanelPainter
     {
         string face = Renderer.HasFont("Segoe UI Variable Text") ? "Segoe UI Variable Text" : "Segoe UI";
         return CreateFont(-(int)MathF.Round(size * _scale), 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, face);
+    }
+
+    /// <summary>A font for FontRun/Measure, sized in logical px with half-px steps: Bahnschrift for display numerals, the UI face otherwise.</summary>
+    nint RunFont(float size, int weight, bool display)
+    {
+        int half = Math.Max(2, (int)MathF.Round(size * 2f));
+        var key = (display, half, weight);
+        if (_runFonts.TryGetValue(key, out nint cached)) return cached;
+        string face = display && Renderer.HasFont("Bahnschrift") ? "Bahnschrift"
+            : Renderer.HasFont("Segoe UI Variable Text") ? "Segoe UI Variable Text" : "Segoe UI";
+        nint font = CreateFont(-(int)MathF.Round(half / 2f * _scale), 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, face);
+        _runFonts[key] = font;
+        return font;
+    }
+
+    /// <summary>The width of `text` in logical px for a FontRun font.</summary>
+    public float Measure(string text, float size, int weight, bool display)
+    {
+        if (Dc == 0 || text.Length == 0) return 0f;
+        nint font = RunFont(size, weight, display), old = SelectObject(Dc, font);
+        SIZE sz;
+        int ok = GetTextExtentPoint32(Dc, text, text.Length, &sz);
+        SelectObject(Dc, old);
+        return ok != 0 ? sz.W / _scale : text.Length * size * 0.55f;
+    }
+
+    /// <summary>One run of text in its own font and colour, starting at `x` and vertically centred on `middle`.</summary>
+    public void FontRun(string text, float x, float middle, float size, int weight, bool display, uint color)
+    {
+        if (text.Length == 0) return;
+        nint font = RunFont(size, weight, display);
+        RECT box = new() { L = Px(x), R = Px(x) + 1200, T = Px(middle - size - 3f), B = Px(middle + size + 3f) };
+        _texts.Add((text, box, font, color, Align.Left));
     }
 
     public void Begin(uint back)
@@ -118,8 +153,9 @@ sealed unsafe class PanelPainter
     }
 
     /// <summary>
-    /// A cute little analog clock: round face and rim, a coloured arc for how much of the limit's window is left, hour and minute
-    /// hands at the reset time, and an accent second hand on the current time that keeps ticking while the hover card is open.
+    /// A cute little analog clock: round face and rim, twelve hour dots, a coloured arc for how much of the limit's window is left,
+    /// hour and minute hands at the reset time, and an accent second hand on the current time that keeps ticking while the card is
+    /// open. Stroke widths and hands scale with the dial radius, so the same drawing reads well at hero and mini sizes.
     /// </summary>
     public void Clock(float cx, float cy, float r, DateTimeOffset now, DateTimeOffset? reset, double remainingFraction, uint accent, uint ink, uint face, uint ring)
     {
@@ -130,7 +166,7 @@ sealed unsafe class PanelPainter
         GdipFillEllipse(_graphics, b, x - pr, y - pr, pr * 2, pr * 2);
         GdipDeleteBrush(b);
         nint pen;
-        GdipCreatePen1(0xFF000000 | ring, Math.Max(1f, 1.05f * _scale), 0, &pen);
+        GdipCreatePen1(0xFF000000 | ring, Math.Max(1f, 0.035f * pr), 0, &pen);
         GdipDrawEllipse(_graphics, pen, x - pr, y - pr, pr * 2, pr * 2);
         GdipDeletePen(pen);
 
@@ -138,21 +174,23 @@ sealed unsafe class PanelPainter
         {
             nint path;
             GdipCreatePath(FillModeWinding, &path);
-            float ar = pr * 0.80f;
+            float ar = pr * 0.86f;
             GdipAddPathArc(path, x - ar, y - ar, ar * 2, ar * 2, -90f, (float)(360.0 * Math.Clamp(remainingFraction, 0.0, 1.0)));
-            GdipCreatePen1(0xFF000000 | accent, Math.Max(1f, 1.5f * _scale), 0, &pen);
+            GdipCreatePen1(0xFF000000 | accent, Math.Max(1.2f, 0.09f * pr), 0, &pen);
             GdipDrawPath(_graphics, pen, path);
             GdipDeletePen(pen);
             GdipDeletePath(path);
         }
 
-        // four friendly hour dots
+        // twelve friendly hour dots: four larger quarters, eight small between them
         nint dot;
         GdipCreateSolidFill(0xFF000000 | ring, &dot);
-        for (int i = 0; i < 4; i++)
+        for (int i = 0; i < 12; i++)
         {
-            double a = (i * 90 - 90) * Math.PI / 180;
-            float tx = x + (float)Math.Cos(a) * pr * 0.66f, ty = y + (float)Math.Sin(a) * pr * 0.66f, dr = Math.Max(0.55f, 0.65f * _scale);
+            double a = (i * 30 - 90) * Math.PI / 180;
+            bool major = i % 3 == 0;
+            float rr = pr * (major ? 0.68f : 0.69f), dr = major ? Math.Max(0.9f, 0.075f * pr) : Math.Max(0.5f, 0.04f * pr);
+            float tx = x + (float)Math.Cos(a) * rr, ty = y + (float)Math.Sin(a) * rr;
             GdipFillEllipse(_graphics, dot, tx - dr, ty - dr, dr * 2, dr * 2);
         }
         GdipDeleteBrush(dot);
@@ -160,13 +198,13 @@ sealed unsafe class PanelPainter
         var target = (reset ?? now).ToLocalTime();
         double hour = target.Hour % 12 + target.Minute / 60.0 + target.Second / 3600.0;
         double minute = target.Minute + (target.Second + target.Millisecond / 1000.0) / 60.0;
-        Hand(x, y, hour * 30 - 90, pr * 0.38f, Math.Max(1f, 1.45f * _scale), ink);
-        Hand(x, y, minute * 6 - 90, pr * 0.55f, Math.Max(0.9f, 1.15f * _scale), ink);
+        Hand(x, y, hour * 30 - 90, pr * 0.41f, Math.Max(1.2f, 0.085f * pr), ink);
+        Hand(x, y, minute * 6 - 90, pr * 0.57f, Math.Max(1f, 0.058f * pr), ink);
         var cur = now.ToLocalTime();
         double second = cur.Second + cur.Millisecond / 1000.0;
-        Hand(x, y, second * 6 - 90, pr * 0.62f, Math.Max(0.7f, 0.85f * _scale), accent);
+        Hand(x, y, second * 6 - 90, pr * 0.63f, Math.Max(0.8f, 0.038f * pr), accent);
         GdipCreateSolidFill(0xFF000000 | accent, &b);
-        float cr = Math.Max(0.8f, 0.85f * _scale);
+        float cr = Math.Max(0.9f, 0.075f * pr);
         GdipFillEllipse(_graphics, b, x - cr, y - cr, cr * 2, cr * 2);
         GdipDeleteBrush(b);
         GdipResetWorldTransform(_graphics);
@@ -236,6 +274,8 @@ sealed unsafe class PanelPainter
         DeleteObject(_bitmap);
         DeleteDC(Dc);
         foreach (nint font in (ReadOnlySpan<nint>)[_normal, _small, _strong, _title]) DeleteObject(font);
+        foreach (nint font in _runFonts.Values) DeleteObject(font);
+        _runFonts.Clear();
         Dc = 0;
         _w = _h = 0;
     }

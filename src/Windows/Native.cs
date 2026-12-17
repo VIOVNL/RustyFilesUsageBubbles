@@ -130,6 +130,8 @@ static unsafe partial class Native
     [LibraryImport(Gdi)] public static partial int DeleteObject(nint o);
     [LibraryImport(Gdi)] public static partial int BitBlt(nint to, int x, int y, int w, int h, nint from, int fx, int fy, uint op);
     [LibraryImport(Gdi)] public static partial int GdiFlush();
+    [LibraryImport(Gdi, EntryPoint = "GetTextExtentPoint32W", StringMarshalling = StringMarshalling.Utf16)]
+    public static partial int GetTextExtentPoint32(nint dc, string text, int count, SIZE* size);
     [LibraryImport(Gdi)] public static partial int SetBkMode(nint dc, int mode);
     [LibraryImport(Gdi)] public static partial nint CreateSolidBrush(uint c);
     [LibraryImport(Gdi)] public static partial uint SetTextColor(nint dc, uint c);
