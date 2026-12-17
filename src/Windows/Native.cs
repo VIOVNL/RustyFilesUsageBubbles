@@ -19,7 +19,7 @@ static unsafe partial class Native
         WM_MOUSEWHEEL = 0x20A, WM_CAPTURECHANGED = 0x215, WM_POWERBROADCAST = 0x218, WM_DPICHANGED = 0x2E0, WM_APP = 0x8000,
         WM_ACTIVATE = 0x6, WM_PAINT = 0xF, WM_QUERYENDSESSION = 0x11, WM_MOUSELEAVE = 0x2A3, WM_THEMECHANGED = 0x31A;
     public const nint ICON_SMALL = 0, ICON_BIG = 1, PBT_POWERSETTINGCHANGE = 0x8013, MA_NOACTIVATE = 3, WA_INACTIVE = 0;
-    public const uint CS_DROPSHADOW = 0x20000, TME_LEAVE = 2;
+    public const uint CS_DROPSHADOW = 0x20000, TME_LEAVE = 2, WDA_EXCLUDEFROMCAPTURE = 0x11, CAPTUREBLT = 0x40000000;
 
     // window styles and placement
     public const uint WS_POPUP = 0x80000000, WS_CHILD = 0x40000000, WS_VISIBLE = 0x10000000, WS_CAPTION = 0xC00000,
@@ -129,6 +129,7 @@ static unsafe partial class Native
     [LibraryImport(Gdi)] public static partial nint SelectObject(nint dc, nint o);
     [LibraryImport(Gdi)] public static partial int DeleteObject(nint o);
     [LibraryImport(Gdi)] public static partial int BitBlt(nint to, int x, int y, int w, int h, nint from, int fx, int fy, uint op);
+    [LibraryImport(Gdi)] public static partial int GdiFlush();
     [LibraryImport(Gdi)] public static partial int SetBkMode(nint dc, int mode);
     [LibraryImport(Gdi)] public static partial nint CreateSolidBrush(uint c);
     [LibraryImport(Gdi)] public static partial uint SetTextColor(nint dc, uint c);
@@ -170,6 +171,7 @@ static unsafe partial class Native
     [LibraryImport(User)] public static partial nint GetDC(nint h);
     [LibraryImport(User)] public static partial int ReleaseDC(nint h, nint dc);
     [LibraryImport(User)] public static partial int SetProcessDPIAware();
+    [LibraryImport(User)] public static partial int SetWindowDisplayAffinity(nint hwnd, uint affinity);
     [LibraryImport(User)] public static partial int SetWindowCompositionAttribute(nint hwnd, WindowCompositionAttribData* data);
     [LibraryImport(User)] public static partial int SetProcessDpiAwarenessContext(nint value);
     [LibraryImport(User, EntryPoint = "GetMessageW")] public static partial int GetMessage(MSG* m, nint h, uint min, uint max);

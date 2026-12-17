@@ -10,9 +10,9 @@ namespace UsageBubbles;
 static unsafe class PluginApp
 {
     public const uint UsageChanged = WM_APP + 1;
-    const nint WatchTimer = 1, AnimTimer = 2;
+    const nint WatchTimer = 1, AnimTimer = 2, BgTimer = 3;
     const string HostClass = "RustyFilesUsageBubblesHost";
-    const int WatchGap = 300;
+    const int WatchGap = 300, BgGap = 110;
     const int FastGap = 16, RestGap = 66;
 
     public static Settings Settings = null!;
@@ -78,6 +78,7 @@ static unsafe class PluginApp
         RecomputeLook();
         Watch(force: true, files: false);
         SetTimer(Window, WatchTimer, WatchGap, 0);
+        SetTimer(Window, BgTimer, BgGap, 0);
 
         MSG m;
         while (GetMessage(&m, 0, 0, 0) > 0)
@@ -94,6 +95,7 @@ static unsafe class PluginApp
         _ready = false;
         KillTimer(Window, WatchTimer);
         KillTimer(Window, AnimTimer);
+        KillTimer(Window, BgTimer);
         SettingsPanel.CloseOpen();
         foreach (var i in Islands.Values) i.Dispose();
         Islands.Clear();
@@ -492,6 +494,10 @@ static unsafe class PluginApp
             case WM_TIMER:
                 if (w == WatchTimer) Watch();
                 else if (w == AnimTimer) TickAnimation();
+                else if (w == BgTimer && !_screenOff)
+                {
+                    foreach (var island in Islands.Values) island.RefreshBackground();
+                }
                 return 0;
             case WM_POWERBROADCAST:
                 if (w == PBT_POWERSETTINGCHANGE)

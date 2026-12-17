@@ -20,8 +20,10 @@ Right-click the island, then **Settings**:
   - **Island background**: follow RustyFiles, or force Mica, Mica Alt, Acrylic, Glass or Solid
   - colour thresholds (draggable handles) and the three colours (click a segment to pick)
   - **Start with Windows**
-- **Follows rustyfiles' Dock theme** for the background: dark / light, app theme, solid mode, opacity, corner radius, dock size and side-island size. Materials:
-  - **Mica**, **Mica Alt**, **Acrylic**, **Glass**: a frosted, theme-tinted Windows Acrylic blur, so the island picks up what is behind it
+- **Follows rustyfiles' Dock theme and materials** for the background: dark / light, app theme, solid mode, opacity, corner radius, dock size and side-island size. Materials:
+  - **Glass**: the clearest frosted glass — the pixels behind the island are captured live, blurred and lightly tinted, with extra colour, a top gloss, inner shading and a bright rim
+  - **Mica** and **Mica Alt**: the same live backdrop blurred wider and tinted more heavily towards the theme colour, so it sits quietly behind the bubbles
+  - **Acrylic**: in between — a clear blur with a firmer theme tint
   - **Solid**: an opaque theme fill
 - **Right-click menu**: Settings, Refresh now, Open UsageBubbles, Exit. There is no visible settings button on the island.
 - **Vanishes when the Dock vanishes** (fullscreen app, auto-hide, Dock switched off) and follows monitors being added, removed or rearranged.
@@ -66,7 +68,7 @@ Requirements: 64-bit Windows 10 (1803+) or Windows 11, rustyfiles with its Dock 
 | *One bar follows the app's theme* on, app theme **Light** or **Dark** | App palette colour, material from Appearance › backdrop |
 | *One bar follows the app's theme* on, app theme **OLED black** | Solid black |
 | *One bar follows the app's theme* on, backdrop **Mica** / **Mica Alt** / **Acrylic** / **Glass** / **Solid** | The same material (blurred and tinted to the palette) |
-| Any other time (the default Dock) | Glass (HyperGlass-like blur with the Dock's dark/light tint) |
+| Any other time (the default Dock) | Glass (live blurred backdrop with the Dock's dark/light tint) |
 | *Dock opacity* override | Applied to the tint or solid fill |
 | *Dock size*, *side islands same size* / *independent side size*, *side islands as tall as the Dock*, *corner radius* | Followed for the island's height, roundness, gap and bubble size |
 
@@ -79,7 +81,7 @@ The material is read from the Appearance backdrop when *One bar follows the app'
 - **Window discovery**: the plugin enumerates visible top-level `Zed::Window` windows owned by `rustyfiles.exe` with tool-window + no-activate styles. The visible glass rectangle is derived from each window's client area inset by `EDGE_MARGIN (4) × dock unit`, the same arithmetic rustyfiles' layout uses, which works at every DPI and per-monitor scaling.
 - **Right island**: on each monitor the rightmost side-height island is the right island; the middle (taller) and left islands are kept so the plugin never covers them.
 - **Placement**: immediately left of the right island with `MIN_GAP (8) × dock unit`, bottom-aligned, same glass height. If a wide middle island or narrow monitor leaves no room, it moves to the free side of the island it would cover; if there is no free room it stays hidden rather than covering anything.
-- **Background**: a never-activated top-level window carries Windows' Acrylic composition blur (tinted from the rustyfiles palette) for Mica / Mica Alt / Acrylic / Glass, or nothing for Solid. A layered child window paints the bubbles, rim and optional fill with per-pixel alpha over it. The window is placed right behind the right island in the topmost band and clipped to the island's rounded pill.
+- **Background**: one layered, never-activated top-level window holds the whole pill. It marks itself `WDA_EXCLUDEFROMCAPTURE`, so it never appears in its own captures, then takes the small rectangle behind it with `BitBlt` (`CAPTUREBLT`) about nine times a second. `MaterialRenderer` downsamples, runs a three-pass frosted blur, upsamples it with a little saturation and the material's theme tint, and paints it inside an anti-aliased rounded pill computed from a signed-distance mask, with top gloss, bottom shade and a rim that is brightest along the top edge. Bubbles are composited over the result. Solid (and the fallback on Windows without capture exclusion) paints the palette fill instead. Because the pill is drawn with per-pixel coverage, corners are smooth at every DPI and nothing paints outside the shape.
 - **Settings**: `%APPDATA%\rustyfiles\settings.toml` is read (and re-read when it changes) for Dock and Appearance settings. `USAGE_BUBBLES_HOME` / `.usage-bubbles\settings.json` are shared with UsageBubbles; the plugin never creates or modifies accounts and never reads provider credentials itself.
 
 Tested on Windows 11 (build 26xxx) against rustyfiles **1.3.0-beta.2** with three monitors at mixed 100 % / 150 % scaling. rustyfiles' internal window layout can change between releases; if a future build stops being found, open an issue with your rustyfiles version.
@@ -115,7 +117,8 @@ Or run `uninstall.ps1` from the repo. It stops the plugin, removes the Run entry
 
 ## Limitations and notes
 
-- rustyfiles' HyperGlass is a GPU refraction engine inside rustyfiles; an external companion cannot load it. **Glass** here is a tinted Windows Acrylic blur with a bright rim, which is visually close but not pixel-identical refraction. **Mica** and **Mica Alt** likewise use Acrylic blur with a heavier theme tint so they stay readable over windows.
+- rustyfiles' HyperGlass is a GPU refraction engine inside rustyfiles; an external companion cannot load it. **Glass**, **Mica**, **Mica Alt** and **Acrylic** here are real frosted blurs of the pixels behind the island (not flat tints), tuned with tint strength, blur radius, gloss and rim to match the Dock's side islands; they are close visually, but not the same refraction shader. Mica and Mica Alt blur and tint whatever is behind the island (windows included) rather than sampling only the desktop wallpaper.
+- The island window excludes itself from screen capture (`WDA_EXCLUDEFROMCAPTURE`), as rustyfiles' own glass does, so it does not show up in screenshots or screen recordings of the desktop. That is also what keeps its own pixels out of its backdrop blur.
 - Custom `theme.toml` palettes and accent-colour formulas from rustyfiles are not reproduced; the built-in Light, Dark and OLED palettes are.
 - Adding, removing, renaming and grouping accounts and signing in stay in UsageBubbles (the flyout's **Open UsageBubbles** button starts it). The flyout toggles which accounts are shown on the island.
 - If rustyfiles itself is in the One bar style with islands merged into one bar, the plugin stays a separate pill next to the right side of the bar; it follows the right island's glass position and height.

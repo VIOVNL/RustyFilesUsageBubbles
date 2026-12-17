@@ -133,9 +133,13 @@ sealed record RustyLook
     public bool Valid { get; init; } = true;
     public bool Dark { get; init; }
     public uint FillRgb { get; init; }
-    /// <summary>The background's own opacity for the chosen material (tint alpha for blur materials, fill alpha for Solid).</summary>
+    /// <summary>The background's final opacity: 1, or the Dock's opacity override (0..1).</summary>
     public float FillAlpha { get; init; }
-    /// <summary>What to paint when the blur material cannot be attached (or the user chose Solid).</summary>
+    /// <summary>How much of the blurred backdrop is replaced by the palette colour (0..1) for blur materials.</summary>
+    public float MaterialTint { get; init; }
+    /// <summary>Blur radius in Dock units (times the side-island unit) for the blur materials.</summary>
+    public float BlurUnits { get; init; }
+    /// <summary>What to paint when the screen behind cannot be captured (or the user chose Solid).</summary>
     public float FallbackAlpha { get; init; }
     public uint TextRgb { get; init; }
     public uint SoftRgb { get; init; }
@@ -217,27 +221,36 @@ sealed record RustyLook
             soft = dark ? 0xB3B3B8u : 0x5A5A60u;
         }
 
-        // Opacity for each material. Blur materials use it as their tint opacity; Solid uses it as its fill opacity.
-        float alpha = material switch
+        // How each material treats the captured backdrop: blur radius (Dock units) and how strongly it is tinted towards the theme.
+        float tint = material switch
         {
-            IslandMaterial.Solid => 1.0f,
-            IslandMaterial.Glass => dark ? 0.42f : 0.50f,
-            IslandMaterial.Acrylic => dark ? 0.58f : 0.64f,
-            IslandMaterial.Mica => dark ? 0.82f : 0.86f,
-            IslandMaterial.MicaAlt => dark ? 0.74f : 0.80f,
-            _ => 0.72f
+            IslandMaterial.Glass => dark ? 0.20f : 0.28f,
+            IslandMaterial.Acrylic => dark ? 0.36f : 0.44f,
+            IslandMaterial.Mica => dark ? 0.56f : 0.62f,
+            IslandMaterial.MicaAlt => dark ? 0.46f : 0.54f,
+            _ => 1.0f
         };
-        if (s.Opacity is int o) alpha = Math.Clamp(o, 0, 100) / 100f;
+        float blur = material switch
+        {
+            IslandMaterial.Glass => 12f,
+            IslandMaterial.Acrylic => 16f,
+            IslandMaterial.Mica => 26f,
+            IslandMaterial.MicaAlt => 23f,
+            _ => 0f
+        };
+        float opacity = s.Opacity is int o ? Math.Clamp(o, 0, 100) / 100f : 1.0f;
         float fallback = s.Opacity is int fo ? Math.Clamp(fo, 0, 100) / 100f : plain ? 1.0f : dark ? 0.72f : 0.78f;
-        if (material == IslandMaterial.Solid) fallback = alpha;
+        if (material == IslandMaterial.Solid) fallback = opacity;
 
         return new RustyLook
         {
             Valid = dockFound,
             Dark = dark,
             FillRgb = rgb,
-            FillAlpha = alpha,
+            FillAlpha = opacity,
             FallbackAlpha = fallback,
+            MaterialTint = tint,
+            BlurUnits = blur,
             TextRgb = text,
             SoftRgb = soft,
             SeparatorAlpha = dark ? 0.22f : 0.20f,

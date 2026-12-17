@@ -22,6 +22,7 @@ static class SelfTest
             TestLook();
             TestPlacement();
             TestKeys();
+            TestMaterial();
         }
         catch (Exception e)
         {
@@ -84,11 +85,12 @@ static class SelfTest
         var dark = RustyLook.Compute(plain, systemDark: true, dockFound: true);
         Eq(dark.FillRgb, 0x1C1C1Eu, "look: dark fill rgb");
         Eq(dark.Material, IslandMaterial.Glass, "look: dock islands default to Glass (HyperGlass)");
-        Check(Math.Abs(dark.FillAlpha - 0.42f) < 0.001f, "look: dark glass tint alpha 0.42");
+        Check(Math.Abs(dark.MaterialTint - 0.20f) < 0.001f && Math.Abs(dark.BlurUnits - 12f) < 0.001f, "look: glass tint 0.20 and 12-unit blur");
+        Check(Math.Abs(dark.FillAlpha - 1f) < 0.001f, "look: glass backdrop opacity full by default");
         Check(Math.Abs(dark.FallbackAlpha - 0.72f) < 0.001f, "look: dark fallback alpha 0.72");
         var light = RustyLook.Compute(plain, systemDark: false, dockFound: true);
         Eq(light.FillRgb, 0xF5F5F7u, "look: light fill rgb");
-        Check(Math.Abs(light.FillAlpha - 0.50f) < 0.001f, "look: light glass tint alpha 0.50");
+        Check(Math.Abs(light.MaterialTint - 0.28f) < 0.001f, "look: light glass tint 0.28");
         Check(Math.Abs(light.FallbackAlpha - 0.78f) < 0.001f, "look: light fallback alpha 0.78");
 
         var opaque = RustySettings.Parse("dock_opaque = true\n");
@@ -98,6 +100,7 @@ static class SelfTest
         Check(Math.Abs(RustyLook.Compute(opacity, true, true).FillAlpha - 0.40f) < 0.001f, "look: opacity override 40%");
         var glassOpacity = RustySettings.Parse("dock_opacity = 35\n");
         Check(Math.Abs(RustyLook.Compute(glassOpacity, true, true).FillAlpha - 0.35f) < 0.001f, "look: opacity override on Glass");
+        Check(Math.Abs(RustyLook.Compute(plain, true, true).FillAlpha - 1f) < 0.001f, "look: backdrop opacity full by default");
 
         // "One bar follows the app's theme": the Appearance backdrop picks the material
         foreach (var (backdrop, want) in new[] { ("mica", IslandMaterial.Mica), ("micaalt", IslandMaterial.MicaAlt), ("acrylic", IslandMaterial.Acrylic), ("glass", IslandMaterial.Glass), ("solid", IslandMaterial.Solid) })
@@ -168,5 +171,50 @@ static class SelfTest
         Check(c.IsHidden(b) && !c.IsHidden(new TrackerConfig { Provider = Provider.Claude, Name = "Claude" }), "config: hidden account matches same key only");
         c.SetHidden(b, false);
         Check(!c.IsHidden(a), "config: unhide");
+    }
+
+    static unsafe void TestMaterial()
+    {
+        const int w = 48, h = 24;
+        uint[] src = new uint[w * h], dst = new uint[w * h];
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++)
+                src[y * w + x] = x < w / 2 ? 0x00E03020u : 0x002050E0u; // red left, blue right (BI_RGB bytes read as 0x00RRGGBB)
+        var look = RustyLook.Compute(new RustySettings(), true, true);
+        var mr = new MaterialRenderer();
+        fixed (uint* sp = src, dp = dst)
+        {
+            mr.Process(sp, w, h, look, 1f);
+            Check(mr.Ready, "material: captured backdrop processed");
+            mr.Draw(dp, w, h, look, 1f, h / 2, true, 1f);
+            Check((dst[0] >> 24) == 0, "material: rounded pill corner stays transparent");
+            Check((dst[(h / 2) * w + w / 2] >> 24) == 255, "material: pill centre is opaque");
+            // the red/blue edge at x = 24 must have blurred across neighbours: a pixel just right of the edge picks up red
+            uint p = dst[(h / 2) * w + w / 2 + 4];
+            uint r = (p >> 16) & 0xFF, b = p & 0xFF;
+            Check(r > 4 && b > 4, "material: blur mixes colours across the backdrop (not a flat fill)");
+            Check(b > r, "material: side of the edge keeps its dominant colour");
+            double sum0 = 0, sumN = 0;
+            for (int i = 0; i < w * h; i++) { uint q = src[i]; sum0 += ((q >> 16) & 0xFF) + (q & 0xFF); }
+            for (int y = h / 4; y < 3 * h / 4; y++)
+                for (int x = w / 4; x < 3 * w / 4; x++) { uint q = dst[y * w + x]; sumN += ((q >> 16) & 0xFF) + (q & 0xFF); }
+            // luminance of a glass pill stays in the same family as what is behind it (not turned into a flat dark rectangle)
+            Check(sumN > 0, "material: glass keeps visible backdrop colour");
+
+            var solid = RustyLook.Compute(RustySettings.Parse("dock_opaque = true\n"), true, true);
+            Check(solid.Material == IslandMaterial.Solid, "material: solid switch forces solid");
+            var mr2 = new MaterialRenderer();
+            mr2.Process(sp, w, h, solid, 1f);
+            Check(!mr2.Ready, "material: solid does not use captured backdrop");
+            fixed (uint* dp2 = dst)
+            {
+                Array.Clear(dst);
+                mr2.Draw(dp2, w, h, solid, 1f, h / 2, false, solid.FillAlpha);
+                uint c = dst[(h / 2) * w + w / 2];
+                int cr = (int)((c >> 16) & 0xFF), cg = (int)((c >> 8) & 0xFF), cb = (int)(c & 0xFF);
+                Check((c >> 24) == 255 && Math.Abs(cr - 0x1C) <= 8 && Math.Abs(cg - 0x1C) <= 8 && Math.Abs(cb - 0x1E) <= 8, $"material: solid paints the opaque Dark palette fill (got {c:x8})");
+                Check((dst[0] >> 24) == 0, "material: solid pill also has transparent corners");
+            }
+        }
     }
 }

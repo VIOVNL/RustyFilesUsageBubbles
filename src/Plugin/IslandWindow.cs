@@ -4,10 +4,11 @@ using static UsageBubbles.Native;
 namespace UsageBubbles;
 
 /// <summary>
-/// One floating island, immediately left of a rustyfiles Dock right island. Two windows make it: a never-activated top-level window
-/// that carries the background material (Acrylic blur for Mica / Mica Alt / Acrylic / Glass, or nothing for Solid) and a layered child
-/// that draws UsageBubbles' animated bubbles with per-pixel transparency over it. Right-click opens the menu; "Settings" opens the
-/// flyout. Every monitor gets its own island.
+/// One floating island immediately left of a rustyfiles Dock right island. A layered, never-activated top-level window holding the
+/// UsageBubbles bubbles over a backdrop painted from what is actually behind it: the window excludes itself from screen capture
+/// (WDA_EXCLUDEFROMCAPTURE), captures the rectangle behind it with BitBlt, and MaterialRenderer blurs and tints that for Glass, Mica,
+/// Mica Alt or Acrylic — so the pill has the real colours behind it and a smooth anti-aliased rounded edge. Right-click opens the
+/// menu; "Settings" opens the flyout. Every monitor gets its own island.
 /// </summary>
 sealed unsafe class IslandWindow : IDisposable
 {
@@ -15,18 +16,18 @@ sealed unsafe class IslandWindow : IDisposable
     static bool _registered;
     static readonly Dictionary<nint, IslandWindow> All = [];
 
-    nint _backHwnd, _contentHwnd;
+    nint _hwnd;
     public readonly string Device;
     public bool Visible { get; private set; }
     public nint RightHwnd { get; private set; }
-    /// <summary>The window that receives input and anchors the settings flyout (the layered content child).</summary>
-    public nint Hwnd => _contentHwnd;
+    public nint Hwnd => _hwnd;
     public ScreenRect Glass => _glass;
 
     ScreenRect _glass;
 
     // layout, in device pixels
     int _width, _height, _padX, _bubblePx, _gap, _radius;
+    float _dpi = 1f;
 
     // what the island was last built from
     int _signature;
@@ -34,17 +35,20 @@ sealed unsafe class IslandWindow : IDisposable
     readonly List<BubbleState> _bubbles = [];
     HashSet<int> _visible = [];
     RustyLook _look = RustyLook.None;
-    int _settingsVersion = -1, _runtimesVersion = -1, _visibilityVersion = -1;
-    bool _tracked;
 
-    // the background material currently on the top-level window
-    bool _materialApplied, _appliedBlur, _blurActive;
-    uint _appliedTint;
+    // the backdrop material
+    readonly MaterialRenderer _material = new();
+    bool _captureAllowed, _screenshotMode;
 
-    // the layered child's canvas
+    // the layered window's canvas
     nint _dc, _dib, _old;
     uint* _bits;
     int _cw, _ch;
+
+    // the capture canvas (the rectangle behind the island, without this window)
+    nint _capDc, _capDib, _capOld;
+    uint* _capBits;
+    int _capW, _capH;
 
     public IslandWindow(string device)
     {
@@ -54,14 +58,14 @@ sealed unsafe class IslandWindow : IDisposable
             PluginApp.Register(ClassName, &Proc);
             _registered = true;
         }
-        const uint backEx = WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
-        _backHwnd = CreateWindowEx(backEx, ClassName, "Usage Bubbles", WS_POPUP | WS_CLIPCHILDREN, 0, 0, 1, 1, 0, 0, PluginApp.Instance, 0);
-        All[_backHwnd] = this;
-        const uint childEx = WS_EX_LAYERED | WS_EX_NOACTIVATE;
-        _contentHwnd = CreateWindowEx(childEx, ClassName, "", WS_CHILD | WS_VISIBLE, 0, 0, 1, 1, _backHwnd, 0, PluginApp.Instance, 0);
-        All[_contentHwnd] = this;
-        Tip.Add(_contentHwnd);
-        _tracked = true;
+        const uint ex = WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+        _hwnd = CreateWindowEx(ex, ClassName, "Usage Bubbles", WS_POPUP, 0, 0, 1, 1, 0, 0, PluginApp.Instance, 0);
+        All[_hwnd] = this;
+        // Our own window must never appear in the capture it takes of what is behind it. On older Windows without this API the
+        // island falls back to the plain translucent fill instead of feeding its own pixels back into the blur.
+        _screenshotMode = Environment.GetEnvironmentVariable("RFUB_SCREENSHOT") == "1";
+        _captureAllowed = _screenshotMode || SetWindowDisplayAffinity(_hwnd, WDA_EXCLUDEFROMCAPTURE) != 0;
+        Tip.Add(_hwnd);
     }
 
     public IReadOnlyList<BubbleState> Bubbles => _bubbles;
@@ -80,8 +84,11 @@ sealed unsafe class IslandWindow : IDisposable
         if (sig == _signature) return;
         _signature = sig;
 
+        var oldLook = _look;
         _look = look;
+        if (!oldLook.Equals(look)) _material.Invalidate();
         float dpi = dock.Monitor.DpiScale;
+        _dpi = dpi;
         float sideUnit = look.SideUnitPx(dpi);
         int height = dock.Right.Glass.Height;
         int yPad = Math.Max(2, (int)MathF.Round(4f * sideUnit, MidpointRounding.AwayFromZero));
@@ -93,19 +100,15 @@ sealed unsafe class IslandWindow : IDisposable
         _radius = look.RadiusPx(dpi, height);
         int dip = Math.Max(12, (int)MathF.Round(bubblePx / Math.Max(0.1f, dpi)));
 
-        // sources changed: rebuild the bubble states (hidden accounts keep a state so unhiding them needs no new source)
-        if (!ReferenceEquals(runtimes, _runtimes) || _bubbles.Count != runtimes.Count || _runtimesVersion != runtimesVersion)
+        if (!ReferenceEquals(runtimes, _runtimes) || _bubbles.Count != runtimes.Count || _runtimes.Count != runtimes.Count)
         {
             _runtimes = runtimes;
-            _runtimesVersion = runtimesVersion;
             _bubbles.Clear();
             foreach (var t in runtimes) _bubbles.Add(new BubbleState(t, bubblePx, dip, settings, bubbleDark));
         }
-        _settingsVersion = settingsVersion;
-        _visibilityVersion = visibilityVersion;
         _visible.Clear();
         int n = 0;
-        for (int i = 0; i < runtimes.Count; i++)
+        for (int i = 0; i < runtimes.Count && i < _bubbles.Count; i++)
         {
             bool shown = !config.IsHidden(runtimes[i].Config);
             if (shown) { _visible.Add(i); n++; }
@@ -126,20 +129,24 @@ sealed unsafe class IslandWindow : IDisposable
         RightHwnd = dock.Right.Hwnd;
 
         EnsureCanvas(_width, _height);
-        ResizeChild();
-        ApplyMaterial(look);
-        Render();
-        Present();
-        Reshape();
-        if (IsWindow(RightHwnd) != 0)
-            SetWindowPos(_backHwnd, RightHwnd, g.L, g.T, _width, _height, SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+        if (look.Blurred && _captureAllowed)
+        {
+            EnsureCaptureCanvas(_width, _height);
+            CaptureAndProcess();
+        }
         else
-            SetWindowPos(_backHwnd, 0, g.L, g.T, _width, _height, SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+        {
+            _material.Invalidate();
+        }
+        Render();
+        Present(g);
         if (!Visible)
         {
-            ShowWindow(_backHwnd, SW_SHOWNOACTIVATE);
+            ShowWindow(_hwnd, SW_SHOWNOACTIVATE);
             Visible = true;
         }
+        if (IsWindow(RightHwnd) != 0)
+            SetWindowPos(_hwnd, RightHwnd, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
     }
 
     static int OthersHash(IReadOnlyList<ScreenRect> others)
@@ -153,39 +160,42 @@ sealed unsafe class IslandWindow : IDisposable
     {
         if (Visible)
         {
-            ShowWindow(_backHwnd, 0);
+            ShowWindow(_hwnd, 0);
             Visible = false;
         }
         _glass = default;
     }
 
-    /// <summary>Sets the top-level window's material: Windows' Acrylic blur tinted with the RustyFiles palette, or plain solid.</summary>
-    void ApplyMaterial(RustyLook look)
+    /// <summary>
+    /// Captures the rectangle behind the island and rebuilds its blurred/tinted backdrop for the current material. Called by the
+    /// background timer while the island is visible, and once before it is first shown.
+    /// </summary>
+    public void RefreshBackground()
     {
-        byte a = (byte)Math.Clamp((int)MathF.Round((look.Blurred ? look.FillAlpha : 0f) * 255f), 0, 255);
-        uint tint = ((uint)a << 24) | ((look.FillRgb & 0xFF) << 16) | (look.FillRgb & 0xFF00) | ((look.FillRgb >> 16) & 0xFF);
-        bool wantBlur = look.Blurred;
-        if (_materialApplied && wantBlur == _appliedBlur && tint == _appliedTint) return;
-        _materialApplied = true;
-        _appliedBlur = wantBlur;
-        _appliedTint = tint;
-        var pol = new AccentPolicy { State = wantBlur ? ACCENT_ENABLE_ACRYLICBLURBEHIND : ACCENT_DISABLED, Flags = 2, GradientColor = tint, AnimationId = 0 };
-        var data = new WindowCompositionAttribData { Attrib = WCA_ACCENT_POLICY, Data = (nint)(&pol), Size = (uint)sizeof(AccentPolicy) };
-        int ok = 0;
-        try { ok = SetWindowCompositionAttribute(_backHwnd, &data); }
-        catch (Exception e) when (e is EntryPointNotFoundException or DllNotFoundException) { }
-        _blurActive = wantBlur && ok != 0;
+        if (!Visible || !_captureAllowed || !_look.Blurred || _width <= 0 || _height <= 0) return;
+        // In screenshot mode the window is not excluded from capture, so only the initial (hidden-window) capture is used; this
+        // lets verification screenshots show the real material without the island feeding on itself.
+        if (_screenshotMode && Visible) return;
+        if (CaptureAndProcess())
+        {
+            Render();
+            if (Visible) Present(_glass);
+        }
     }
 
-    void ResizeChild()
+    bool CaptureAndProcess()
     {
-        if (_contentHwnd != 0) SetWindowPos(_contentHwnd, 0, 0, 0, _width, _height, SWP_NOZORDER | SWP_NOACTIVATE);
-    }
-
-    void Reshape()
-    {
-        nint region = CreateRoundRectRgn(0, 0, _width + 1, _height + 1, Math.Max(1, _radius * 2), Math.Max(1, _radius * 2));
-        if (region != 0) SetWindowRgn(_backHwnd, region, 1);
+        if (!_captureAllowed || !_look.Blurred || _width <= 0 || _height <= 0 || _glass == default) return false;
+        EnsureCaptureCanvas(_width, _height);
+        if (_capDc == 0) return false;
+        nint screen = GetDC(0);
+        if (screen == 0) return false;
+        int ok = BitBlt(_capDc, 0, 0, _width, _height, screen, _glass.L, _glass.T, SRCCOPY | CAPTUREBLT);
+        ReleaseDC(0, screen);
+        if (ok == 0) { _material.Invalidate(); return false; }
+        GdiFlush();
+        _material.Process(_capBits, _width, _height, _look, _dpi);
+        return _material.Ready;
     }
 
     /// <summary>Called when the settings panel saved or the poller got a reading.</summary>
@@ -199,7 +209,7 @@ sealed unsafe class IslandWindow : IDisposable
         if (Visible && _visible.Contains(runtimeIndex))
         {
             Render();
-            Present();
+            Present(_glass);
         }
         if (busy) Wake();
         return busy;
@@ -218,7 +228,7 @@ sealed unsafe class IslandWindow : IDisposable
         if (any)
         {
             Render();
-            Present();
+            Present(_glass);
         }
         return fast;
     }
@@ -280,58 +290,44 @@ sealed unsafe class IslandWindow : IDisposable
         _cw = _ch = 0;
     }
 
-    /// <summary>Paints the transparent content layer: optional fill (Solid or blur fallback), rim, and every visible bubble.</summary>
+    void EnsureCaptureCanvas(int w, int h)
+    {
+        if (w == _capW && h == _capH && _capDib != 0) return;
+        FreeCaptureCanvas();
+        var info = new BITMAPINFO { Size = 40, Width = w, Height = -h, Planes = 1, Bits = 32 };
+        void* bits;
+        _capDc = CreateCompatibleDC(0);
+        _capDib = CreateDIBSection(_capDc, &info, 0, &bits, 0, 0);
+        if (_capDib == 0)
+        {
+            FreeCaptureCanvas();
+            return;
+        }
+        _capOld = SelectObject(_capDc, _capDib);
+        _capBits = (uint*)bits;
+        _capW = w;
+        _capH = h;
+    }
+
+    void FreeCaptureCanvas()
+    {
+        if (_capDib != 0)
+        {
+            SelectObject(_capDc, _capOld);
+            DeleteObject(_capDib);
+        }
+        if (_capDc != 0) DeleteDC(_capDc);
+        _capDc = _capDib = 0;
+        _capBits = null;
+        _capW = _capH = 0;
+    }
+
+    /// <summary>Paints the rounded material backdrop and composites every visible bubble over it.</summary>
     void Render()
     {
         if (_bits == null || _cw <= 0 || _ch <= 0) return;
-        nint bmp = 0, g = 0;
-        if (GdipCreateBitmapFromScan0(_cw, _ch, _cw * 4, PixelFormat32bppPARGB, _bits, &bmp) != 0) return;
-        if (GdipGetImageGraphicsContext(bmp, &g) != 0)
-        {
-            GdipDisposeImage(bmp);
-            return;
-        }
-        GdipSetSmoothingMode(g, SmoothingModeAntiAlias);
-        GdipSetPixelOffsetMode(g, PixelOffsetModeHalf);
-        GdipGraphicsClear(g, 0);
-
-        // Solid (or the fallback when Windows refuses Acrylic): paint the rounded fill ourselves. With Acrylic running behind,
-        // the interior stays transparent so the blurred backdrop shows through, like Mica / Acrylic / Glass in RustyFiles.
-        if (!_blurActive)
-        {
-            float alpha = _look.Material == IslandMaterial.Solid ? _look.FillAlpha : _look.FallbackAlpha;
-            byte a = (byte)Math.Clamp((int)MathF.Round(alpha * 255f), 0, 255);
-            uint fill = ((uint)a << 24) | (_look.FillRgb & 0xFFFFFF);
-            nint fp = PillPath(1f, _cw - 2f, _ch - 2f);
-            nint fb;
-            GdipCreateSolidFill(fill, &fb);
-            GdipFillPath(g, fb, fp);
-            GdipDeleteBrush(fb);
-            GdipDeletePath(fp);
-        }
-
-        // the glass rim: slightly stronger on Glass and Mica Alt, subtle on Solid
-        float rimAlpha = _look.Material switch
-        {
-            IslandMaterial.Glass => _look.Dark ? 0.22f : 0.30f,
-            IslandMaterial.MicaAlt => _look.Dark ? 0.14f : 0.16f,
-            IslandMaterial.Mica => _look.Dark ? 0.11f : 0.12f,
-            IslandMaterial.Acrylic => _look.Dark ? 0.13f : 0.15f,
-            _ => _look.Dark ? 0.10f : 0.08f
-        };
-        byte ra = (byte)Math.Clamp((int)MathF.Round(rimAlpha * 255f), 0, 255);
-        uint rim = ((uint)ra << 24) | (_look.Dark ? 0xFFFFFFu : 0x000000u);
-        nint rp = PillPath(0.5f, _cw - 1f, _ch - 1f);
-        nint pen;
-        GdipCreatePen1(rim, 1f, 0, &pen);
-        GdipDrawPath(g, pen, rp);
-        GdipDeletePen(pen);
-        GdipDeletePath(rp);
-
-        GdipDeleteGraphics(g);
-        GdipDisposeImage(bmp);
-
-        // bubbles: premultiplied buffers composited straight over the canvas bits
+        for (int i = 0; i < _cw * _ch; i++) _bits[i] = 0;
+        _material.Draw(_bits, _cw, _ch, _look, _dpi, _radius, _look.Blurred && _captureAllowed, _look.FillAlpha);
         int x = _padX;
         foreach (int i in _visible.OrderBy(i => i))
         {
@@ -340,56 +336,21 @@ sealed unsafe class IslandWindow : IDisposable
         }
     }
 
-    nint PillPath(float inset, float w, float h)
+    void Present(ScreenRect g)
     {
-        nint path;
-        GdipCreatePath(FillModeWinding, &path);
-        float x = inset, y = inset;
-        float r = Math.Clamp(_radius - inset, 0.01f, Math.Min(w, h) / 2f), d = 2 * r;
-        GdipAddPathArc(path, x, y, d, d, 180, 90);
-        GdipAddPathArc(path, x + w - d, y, d, d, 270, 90);
-        GdipAddPathArc(path, x + w - d, y + h - d, d, d, 0, 90);
-        GdipAddPathArc(path, x, y + h - d, d, d, 90, 90);
-        GdipClosePathFigure(path);
-        return path;
-    }
-
-    void Present()
-    {
-        if (_dc == 0 || _contentHwnd == 0) return;
-        POINT zero = default;
+        if (_dc == 0) return;
+        POINT pos = new() { X = g.L, Y = g.T }, zero = default;
         SIZE size = new() { W = _cw, H = _ch };
         var blend = new BLENDFUNCTION { Alpha = 255, Format = AC_SRC_ALPHA };
-        UpdateLayeredWindow(_contentHwnd, 0, &zero, &size, _dc, &zero, 0, &blend, ULW_ALPHA);
+        UpdateLayeredWindow(_hwnd, 0, &pos, &size, _dc, &zero, 0, &blend, ULW_ALPHA);
     }
 
     // ---------------------------------------------------------------- messages
-
-    static nint BackProc(nint h, uint msg, nint w, nint l)
-    {
-        switch (msg)
-        {
-            case WM_ERASEBKGND:
-                return 1;
-            case WM_PAINT:
-                var ps = new PAINTSTRUCT();
-                nint dc = BeginPaint(h, &ps);
-                EndPaint(h, &ps);
-                return 0;
-            case WM_MOUSEACTIVATE:
-                return MA_NOACTIVATE;
-            case WM_RBUTTONUP:
-                if (All.TryGetValue(h, out var me)) PluginApp.ShowIslandMenu(me, 0, 0);
-                return 0;
-        }
-        return DefWindowProc(h, msg, w, l);
-    }
 
     [UnmanagedCallersOnly]
     static nint Proc(nint h, uint msg, nint w, nint l)
     {
         if (!All.TryGetValue(h, out var me)) return DefWindowProc(h, msg, w, l);
-        if (h == me._backHwnd) return BackProc(h, msg, w, l);
         switch (msg)
         {
             case WM_MOUSEACTIVATE:
@@ -411,16 +372,11 @@ sealed unsafe class IslandWindow : IDisposable
 
     public void Dispose()
     {
-        if (_tracked)
-        {
-            Tip.Remove(_contentHwnd);
-            _tracked = false;
-        }
-        All.Remove(_backHwnd);
-        All.Remove(_contentHwnd);
+        Tip.Remove(_hwnd);
+        All.Remove(_hwnd);
         FreeCanvas();
-        if (_contentHwnd != 0) DestroyWindow(_contentHwnd);
-        if (_backHwnd != 0) DestroyWindow(_backHwnd);
-        _contentHwnd = _backHwnd = 0;
+        FreeCaptureCanvas();
+        if (_hwnd != 0) DestroyWindow(_hwnd);
+        _hwnd = 0;
     }
 }
