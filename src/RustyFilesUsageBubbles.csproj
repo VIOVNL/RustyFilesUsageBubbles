@@ -14,7 +14,7 @@
   </PropertyGroup>
 
   <PropertyGroup>
-    <Version>0.2.2</Version>
+    <Version>0.2.3</Version>
     <AssemblyTitle>RustyFiles Usage Bubbles</AssemblyTitle>
     <Product>RustyFiles Usage Bubbles</Product>
     <Company>VIOVNL</Company>

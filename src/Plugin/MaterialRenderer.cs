@@ -9,11 +9,12 @@ sealed unsafe class MaterialRenderer
 {
     int _w, _h, _sw, _sh;
     uint[] _small = [], _tmp = [], _bg = [];
+    bool _toneDark = true, _hasTone;
 
     /// <summary>The last captured background has been processed and can be drawn at the current size.</summary>
     public bool Ready { get; private set; }
 
-    public void Invalidate() => Ready = false;
+    public void Invalidate() { Ready = false; _hasTone = false; }
 
     public void Ensure(int w, int h)
     {
@@ -35,7 +36,7 @@ sealed unsafe class MaterialRenderer
     public void Process(uint* src, int w, int h, RustyLook look, float dpiScale)
     {
         Ensure(w, h);
-        if (look.Material == IslandMaterial.Solid) { Ready = false; return; }
+        if (look.Material == IslandMaterial.Solid) { Ready = false; _hasTone = false; return; }
 
         // 2 x 2 box downsample to _small (packed 0x00RRGGBB)
         for (int sy = 0; sy < _sh; sy++)
@@ -68,9 +69,27 @@ sealed unsafe class MaterialRenderer
         BoxBlur(_small, _tmp, _sw, _sh, radius, 3);
 
         // Upsample, tone/tint and keep a little saturation so colours behind show through the glass.
-        uint tint = look.MaterialTintRgb;
+        // Adaptive tone: like the Dock's glass, the island turns to its light look over a bright backdrop and its dark look over a
+        // dark one (unless the app theme is being followed, where the palette is fixed).
+        bool adaptive = look.AdaptiveTone && !look.FollowsAppTheme;
+        bool darkTone = look.Dark;
+        if (adaptive)
+        {
+            float sum = 0f; int count = 0;
+            for (int i = 0; i < _small.Length; i++)
+            {
+                uint p = _small[i];
+                sum += 0.2126f * ((p >> 16) & 0xFF) + 0.7152f * ((p >> 8) & 0xFF) + 0.0722f * (p & 0xFF);
+                count++;
+            }
+            float avg = count > 0 ? sum / count / 255f : 0f;
+            darkTone = avg < 0.52f;
+        }
+        _toneDark = darkTone;
+        _hasTone = adaptive;
+        uint tint = adaptive ? (darkTone ? 0x101013u : 0xF7F7FAu) : look.MaterialTintRgb;
         float tr = ((tint >> 16) & 0xFF) / 255f, tg = ((tint >> 8) & 0xFF) / 255f, tb = (tint & 0xFF) / 255f;
-        float mix = look.MaterialTint;
+        float mix = adaptive ? MaterialTint(look.Material, darkTone) : look.MaterialTint;
         float sat = look.Material switch
         {
             IslandMaterial.Glass => 1.14f,
@@ -111,6 +130,16 @@ sealed unsafe class MaterialRenderer
         Ready = true;
     }
 
+    /// <summary>Tint strength of a material in the dark or light look.</summary>
+    public static float MaterialTint(IslandMaterial m, bool dark) => m switch
+    {
+        IslandMaterial.Glass => dark ? 0.26f : 0.34f,
+        IslandMaterial.Acrylic => dark ? 0.38f : 0.45f,
+        IslandMaterial.Mica => dark ? 0.56f : 0.62f,
+        IslandMaterial.MicaAlt => dark ? 0.46f : 0.54f,
+        _ => 1.0f
+    };
+
     /// <summary>Draws the rounded island background (premultiplied ARGB) into `dst`: captured material or solid/fallback fill, plus rim and sheen.</summary>
     public void Draw(uint* dst, int w, int h, RustyLook look, float dpiScale, int radius, bool useCaptured, float opacity)
     {
@@ -119,20 +148,21 @@ sealed unsafe class MaterialRenderer
         float innerW = Math.Max(0f, halfW - r), innerH = Math.Max(0f, halfH - r);
         float rimW = Math.Max(1f, 1.2f * look.SideUnitPx(dpiScale));
         bool captured = useCaptured && Ready && look.Material != IslandMaterial.Solid;
+        bool toneDark = captured && _hasTone ? _toneDark : look.Dark;
         float matAlpha = captured ? opacity : look.FallbackAlpha;
         uint tint = look.FillRgb;
         float tr = ((tint >> 16) & 0xFF) / 255f, tg = ((tint >> 8) & 0xFF) / 255f, tb = (tint & 0xFF) / 255f;
 
         float rimStrength = look.Material switch
         {
-            IslandMaterial.Glass => look.Dark ? 0.34f : 0.18f,
-            IslandMaterial.MicaAlt => look.Dark ? 0.24f : 0.14f,
-            IslandMaterial.Acrylic => look.Dark ? 0.22f : 0.13f,
-            IslandMaterial.Mica => look.Dark ? 0.19f : 0.12f,
-            _ => look.Dark ? 0.15f : 0.10f
+            IslandMaterial.Glass => toneDark ? 0.34f : 0.18f,
+            IslandMaterial.MicaAlt => toneDark ? 0.24f : 0.14f,
+            IslandMaterial.Acrylic => toneDark ? 0.22f : 0.13f,
+            IslandMaterial.Mica => toneDark ? 0.19f : 0.12f,
+            _ => toneDark ? 0.15f : 0.10f
         };
-        float rimTarget = look.Dark ? 1f : 0f;
-        float shadeStrength = look.Dark ? 0.10f : 0.06f;
+        float rimTarget = toneDark ? 1f : 0f;
+        float shadeStrength = toneDark ? 0.10f : 0.06f;
 
         for (int y = 0; y < h; y++)
         {
@@ -184,6 +214,37 @@ sealed unsafe class MaterialRenderer
                 uint G = (uint)Math.Clamp((int)(cg * a * 255f + 0.5f), 0, 255);
                 uint B = (uint)Math.Clamp((int)(cb * a * 255f + 0.5f), 0, 255);
                 dst[y * w + x] = (A << 24) | (R << 16) | (G << 8) | B;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Rebuilds a width-x-height backdrop from the strips captured just left and right of the island (each `strip` pixels wide):
+    /// every row is interpolated between the average colours of its left and right strip. Those strips are real screen pixels in the
+    /// Dock's gap, so the plugin never needs to capture or hide its own window, and gradients in the Windows behind are kept per row.
+    /// </summary>
+    public static void Reconstruct(uint* captured, int capW, int w, int h, int strip, uint* output)
+    {
+        strip = Math.Clamp(strip, 1, Math.Max(1, (capW - w) / 2));
+        for (int y = 0; y < h; y++)
+        {
+            int row = y * capW;
+            int lr = 0, lg = 0, lb = 0, rr = 0, rg = 0, rb = 0;
+            for (int x = 0; x < strip; x++)
+            {
+                uint lp = captured[row + x];
+                lb += (int)(lp & 0xFF); lg += (int)((lp >> 8) & 0xFF); lr += (int)((lp >> 16) & 0xFF);
+                uint rp = captured[row + strip + w + x];
+                rb += (int)(rp & 0xFF); rg += (int)((rp >> 8) & 0xFF); rr += (int)((rp >> 16) & 0xFF);
+            }
+            float lfr = (float)lr / strip, lfg = (float)lg / strip, lfb = (float)lb / strip;
+            float rfr = (float)rr / strip, rfg = (float)rg / strip, rfb = (float)rb / strip;
+            int o = y * w;
+            for (int x = 0; x < w; x++)
+            {
+                float t = (x + 0.5f) / w;
+                float r = lfr + (rfr - lfr) * t, g = lfg + (rfg - lfg) * t, b = lfb + (rfb - lfb) * t;
+                output[o + x] = ((uint)(r + 0.5f) << 16) | ((uint)(g + 0.5f) << 8) | (uint)(b + 0.5f);
             }
         }
     }

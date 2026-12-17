@@ -38,7 +38,8 @@ sealed unsafe class IslandWindow : IDisposable
 
     // the backdrop material
     readonly MaterialRenderer _material = new();
-    bool _captureAllowed;
+    int _strip = 4;
+    uint[] _recon = [];
 
     // the layered window's canvas
     nint _dc, _dib, _old;
@@ -63,10 +64,6 @@ sealed unsafe class IslandWindow : IDisposable
         All[_hwnd] = this;
         // Our own window must never appear in the capture it takes of what is behind it. On older Windows without this API the
         // island falls back to the plain translucent fill instead of feeding its own pixels back into the blur.
-        // Check that the OS supports excluding this window from capture (Windows 10 2004+); leave it capturable normally so
-        // the island still appears in the user's screenshots and screen recordings. It is excluded only for the instant of a capture.
-        _captureAllowed = SetWindowDisplayAffinity(_hwnd, WDA_EXCLUDEFROMCAPTURE) != 0;
-        if (_captureAllowed) SetWindowDisplayAffinity(_hwnd, 0); // WDA_NONE
         Tip.Add(_hwnd);
     }
 
@@ -121,6 +118,7 @@ sealed unsafe class IslandWindow : IDisposable
         _width = n > 0 ? _padX * 2 + n * bubblePx + (n - 1) * _gap : height;
 
         int dockGap = (int)MathF.Round(8f * look.UnitPx(dpi), MidpointRounding.AwayFromZero);
+        _strip = Math.Max(2, dockGap);
         var placed = DockScanner.PlaceIsland(dock, _width, dockGap);
         if (placed is not { } g)
         {
@@ -131,15 +129,8 @@ sealed unsafe class IslandWindow : IDisposable
         RightHwnd = dock.Right.Hwnd;
 
         EnsureCanvas(_width, _height);
-        if (look.Blurred && _captureAllowed)
-        {
-            EnsureCaptureCanvas(_width, _height);
-            CaptureAndProcess();
-        }
-        else
-        {
-            _material.Invalidate();
-        }
+        if (look.Blurred) CaptureAndProcess();
+        else _material.Invalidate();
         Render();
         Present(g);
         if (!Visible)
@@ -174,7 +165,7 @@ sealed unsafe class IslandWindow : IDisposable
     /// </summary>
     public void RefreshBackground()
     {
-        if (!Visible || !_captureAllowed || !_look.Blurred || _width <= 0 || _height <= 0) return;
+        if (!Visible || !_look.Blurred || _width <= 0 || _height <= 0) return;
         if (CaptureAndProcess())
         {
             Render();
@@ -182,21 +173,30 @@ sealed unsafe class IslandWindow : IDisposable
         }
     }
 
+    /// <summary>
+    /// Reads the two narrow strips of real screen just outside the pill (in the Dock's gaps, so this window is not in the captured
+    /// rectangle at all), rebuilds the hidden backdrop row by row from them and hands it to MaterialRenderer. No capture exclusion,
+    /// no hiding, no flicker; the island stays in screenshots and screen recordings.
+    /// </summary>
     bool CaptureAndProcess()
     {
-        if (!_captureAllowed || !_look.Blurred || _width <= 0 || _height <= 0 || _glass == default) return false;
-        EnsureCaptureCanvas(_width, _height);
+        if (!_look.Blurred || _width <= 0 || _height <= 0 || _glass == default) return false;
+        int strip = Math.Max(2, _strip);
+        int capW = _width + 2 * strip;
+        EnsureCaptureCanvas(capW, _height);
         if (_capDc == 0) return false;
         nint screen = GetDC(0);
         if (screen == 0) return false;
-        // Exclude just this window for the BitBlt so it never captures itself, then make it capturable again for the user.
-        SetWindowDisplayAffinity(_hwnd, WDA_EXCLUDEFROMCAPTURE);
-        int ok = BitBlt(_capDc, 0, 0, _width, _height, screen, _glass.L, _glass.T, SRCCOPY | CAPTUREBLT);
-        SetWindowDisplayAffinity(_hwnd, 0); // WDA_NONE
+        int ok = BitBlt(_capDc, 0, 0, capW, _height, screen, _glass.L - strip, _glass.T, SRCCOPY | CAPTUREBLT);
         ReleaseDC(0, screen);
         if (ok == 0) { _material.Invalidate(); return false; }
         GdiFlush();
-        _material.Process(_capBits, _width, _height, _look, _dpi);
+        if (_recon.Length != _width * _height) _recon = new uint[_width * _height];
+        fixed (uint* outp = _recon)
+        {
+            MaterialRenderer.Reconstruct(_capBits, capW, _width, _height, strip, outp);
+            _material.Process(outp, _width, _height, _look, _dpi);
+        }
         return _material.Ready;
     }
 
@@ -329,7 +329,7 @@ sealed unsafe class IslandWindow : IDisposable
     {
         if (_bits == null || _cw <= 0 || _ch <= 0) return;
         for (int i = 0; i < _cw * _ch; i++) _bits[i] = 0;
-        _material.Draw(_bits, _cw, _ch, _look, _dpi, _radius, _look.Blurred && _captureAllowed, _look.FillAlpha);
+        _material.Draw(_bits, _cw, _ch, _look, _dpi, _radius, _look.Blurred, _look.FillAlpha);
         int x = _padX;
         foreach (int i in _visible.OrderBy(i => i))
         {

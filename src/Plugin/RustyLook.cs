@@ -29,6 +29,7 @@ sealed class RustySettings
     public string Backdrop = "mica";
     public bool AllMonitors = true;
     public bool ThinWhenMaximized = true;
+    public bool AdaptiveTone = true;
 
     /// <summary>Settings › Dock › "One bar follows the app's theme": only in the One bar style, as rustyfiles reads it.</summary>
     public bool FollowsAppTheme => BarAppTheme && BackdropAlways && MaximizedBackdrop != "off";
@@ -70,6 +71,7 @@ sealed class RustySettings
                 case "backdrop": s.Backdrop = Str(value, s.Backdrop); break;
                 case "dock_all_monitors": s.AllMonitors = Bool(value, s.AllMonitors); break;
                 case "dock_thin_when_maximized": s.ThinWhenMaximized = Bool(value, s.ThinWhenMaximized); break;
+                case "dock_adaptive_tone": s.AdaptiveTone = Bool(value, s.AdaptiveTone); break;
             }
         }
         return s;
@@ -153,6 +155,8 @@ sealed record RustyLook
     public int SideHeightUnits { get; init; } = 48;
     public bool FollowsAppTheme { get; init; }
     public bool Plain { get; init; }
+    /// <summary>Dock › "The glass's tone follows what is behind it": dark glass over a bright backdrop turns light.</summary>
+    public bool AdaptiveTone { get; init; } = true;
     public string Position { get; init; } = "bottom";
     public IslandMaterial Material { get; init; } = IslandMaterial.Glass;
     /// <summary>True when the material comes from RustyFiles' Appearance backdrop while "One bar follows the app's theme" is on.</summary>
@@ -267,6 +271,7 @@ sealed record RustyLook
             SideHeightUnits = s.SideTall ? 72 : 48,
             FollowsAppTheme = follows,
             Plain = plain,
+            AdaptiveTone = s.AdaptiveTone,
             Position = s.Position,
             Material = material,
             MaterialPickedByRustyFiles = picked,

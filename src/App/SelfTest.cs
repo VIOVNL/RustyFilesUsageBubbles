@@ -201,6 +201,22 @@ static class SelfTest
             // luminance of a glass pill stays in the same family as what is behind it (not turned into a flat dark rectangle)
             Check(sumN > 0, "material: glass keeps visible backdrop colour");
 
+            // side-strip reconstruction: red strip on the left, blue strip on the right, a gradient in between
+            const int rw = 48, rh = 24, rs = 4, rcw = rw + 2 * rs;
+            uint[] cap = new uint[rcw * rh], rec = new uint[rw * rh];
+            for (int ry = 0; ry < rh; ry++)
+                for (int rx = 0; rx < rcw; rx++)
+                    cap[ry * rcw + rx] = rx < rs ? 0x00E03020u : rx >= rs + rw ? 0x002050E0u : 0x00000000u;
+            fixed (uint* cp = cap, rp = rec)
+            {
+                MaterialRenderer.Reconstruct(cp, rcw, rw, rh, rs, rp);
+                uint left = rec[0], mid = rec[(rh / 2) * rw + rw / 2], right = rec[rw - 1];
+                Check(((left >> 16) & 0xFF) > 180 && (left & 0xFF) < 80, "material: reconstruction keeps the left strip colour on the left");
+                Check((right & 0xFF) > 180 && ((right >> 16) & 0xFF) < 80, "material: reconstruction keeps the right strip colour on the right");
+                int midR = (int)((mid >> 16) & 0xFF), midB = (int)(mid & 0xFF);
+                Check(midR > 50 && midB > 50, "material: reconstruction blends between the strips across the pill");
+            }
+
             var solid = RustyLook.Compute(RustySettings.Parse("dock_opaque = true\n"), true, true);
             Check(solid.Material == IslandMaterial.Solid, "material: solid switch forces solid");
             var mr2 = new MaterialRenderer();
