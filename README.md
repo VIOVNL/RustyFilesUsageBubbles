@@ -8,10 +8,13 @@ Right-click the island, then **Settings**:
 
 ![The Usage Bubbles settings flyout growing above the island](docs/settings.png)
 
+![The custom hover card for one bubble](docs/tooltip.png)
+
 ## What it does
 
 - **Its own island** on the left of the Dock's right island on every monitor that has a Dock. It uses the Dock's side-island height (including *side islands as tall as the Dock*), size, corner radius and gap, and it moves and resizes with the right island.
 - **Your UsageBubbles accounts**: Claude, Codex and OpenCode, read by UsageBubbles' own readers from the same `.usage-bubbles\settings.json`. Each account is a live bubble with liquid, waves, drops and provider logo.
+- **Custom hover card**: rest the pointer on a bubble for a moment to see a compact, theme-matched card for that account only (provider logo, coloured percentages, reset times, last read and retry status) instead of the stock Windows tooltip. The settings flyout's account list uses the same provider logos.
 - **UsageBubbles settings in it**: right-click the island and choose **Settings**. The flyout grows above the island and has:
   - Show the 5-hour limit
   - which accounts appear on the island (they all stay in UsageBubbles)

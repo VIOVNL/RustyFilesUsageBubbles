@@ -31,6 +31,7 @@ static unsafe class PluginApp
     static string _usageStamp = "", _rustyStamp = "", _trackerSig = "";
     static int _runtimesVersion, _settingsVersion, _visibilityVersion;
     static bool _animOn, _animFast, _screenOff, _ready;
+    static TooltipWindow? _tooltip;
     static int _animMs;
     static long _lastTick;
 
@@ -66,7 +67,6 @@ static unsafe class PluginApp
         Register(HostClass, &Proc);
         Window = CreateWindowEx(WS_EX_TOOLWINDOW, HostClass, "RustyFiles Usage Bubbles", WS_POPUP, 0, 0, 0, 0, 0, 0, Instance, 0);
         if (Window == 0) return 1;
-        Tip.Create();
         ApplyThemeToChrome();
 
         if (!Demo) Startup.FollowMove();
@@ -97,6 +97,8 @@ static unsafe class PluginApp
         KillTimer(Window, AnimTimer);
         KillTimer(Window, BgTimer);
         SettingsPanel.CloseOpen();
+        _tooltip?.Dispose();
+        _tooltip = null;
         foreach (var i in Islands.Values) i.Dispose();
         Islands.Clear();
     }
@@ -138,7 +140,6 @@ static unsafe class PluginApp
     static void ApplyThemeToChrome()
     {
         Native.SetMenuTheme(Look.Dark);
-        Tip.SetTheme(Look.Dark);
     }
 
     static void RecomputeLook()
@@ -146,6 +147,7 @@ static unsafe class PluginApp
         Look = RustyLook.Compute(Rusty, SystemDark(), _docks.Count > 0, Config.MaterialOverride);
         ApplyThemeToChrome();
         SettingsPanel.Invalidate();
+        _tooltip?.RefreshIfVisible();
     }
 
     // ---------------------------------------------------------------- settings and accounts
@@ -203,6 +205,7 @@ static unsafe class PluginApp
         Poller.CheckNow();
         if (_ready) Watch(force: true, files: false);
         SettingsPanel.Invalidate();
+        _tooltip?.RefreshIfVisible();
     }
 
     public static void SaveUsageSettings()
@@ -237,6 +240,7 @@ static unsafe class PluginApp
         ApplyThemeToChrome();
         if (_ready) Watch(force: true, files: false);
         SettingsPanel.Invalidate();
+        _tooltip?.RefreshIfVisible();
     }
 
     public static void VisibilityChanged()
@@ -311,6 +315,7 @@ static unsafe class PluginApp
             Islands.Remove(device);
         }
         if (Islands.Values.Any(i => i.Visible)) EnsureAnimation();
+        _tooltip?.RefreshIfVisible();
         _ = force;
     }
 
@@ -375,16 +380,28 @@ static unsafe class PluginApp
 
     // ---------------------------------------------------------------- UI glue
 
+    public static void ShowTooltip(IslandWindow island, int bubble)
+    {
+        if (!_ready || SettingsPanel.IsOpenFor(island)) return;
+        var dock = _docks.FirstOrDefault(d => d.Monitor.Device == island.Device);
+        if (dock == null) return;
+        _tooltip ??= new TooltipWindow();
+        _tooltip.Show(island, bubble, dock.Monitor);
+    }
+
+    public static void HideTooltip(IslandWindow island) => _tooltip?.HideFor(island);
+
     public static void TogglePanel(IslandWindow island)
     {
         var dock = _docks.FirstOrDefault(d => d.Monitor.Device == island.Device);
         if (dock == null) return;
-        Tip.Hide();
+        _tooltip?.Hide();
         SettingsPanel.Toggle(island, dock.Monitor);
     }
 
     public static void ShowIslandMenu(IslandWindow island, int x, int y)
     {
+        _tooltip?.Hide();
         var actions = new List<Action>();
         nint menu = CreatePopupMenu();
         void Add(string text, Action action, uint flags = 0)
@@ -489,6 +506,7 @@ static unsafe class PluginApp
                 int index = (int)w;
                 foreach (var island in Islands.Values) island.UsageChanged(index);
                 SettingsPanel.Invalidate();
+                _tooltip?.RefreshIfVisible();
                 WakeAnimation();
                 return 0;
             case WM_TIMER:

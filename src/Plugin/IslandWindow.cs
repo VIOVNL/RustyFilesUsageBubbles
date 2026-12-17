@@ -36,6 +36,12 @@ sealed unsafe class IslandWindow : IDisposable
     HashSet<int> _visible = [];
     RustyLook _look = RustyLook.None;
 
+    // hover card timing: shown after the pointer rests on the island for a moment
+    const nint HoverTimer = 7;
+    const uint HoverDelay = 450;
+    bool _tracking;
+    int _hoverBubble = -1;
+
     // the backdrop material
     readonly MaterialRenderer _material = new();
     int _strip = 4;
@@ -64,7 +70,6 @@ sealed unsafe class IslandWindow : IDisposable
         All[_hwnd] = this;
         // Our own window must never appear in the capture it takes of what is behind it. On older Windows without this API the
         // island falls back to the plain translucent fill instead of feeding its own pixels back into the blur.
-        Tip.Add(_hwnd);
     }
 
     public IReadOnlyList<BubbleState> Bubbles => _bubbles;
@@ -200,6 +205,38 @@ sealed unsafe class IslandWindow : IDisposable
         return _material.Ready;
     }
 
+    /// <summary>The bubbles currently shown on the island, in left-to-right order (for the hover card).</summary>
+    public BubbleState? VisibleBubble(int index) =>
+        index >= 0 && index < _bubbles.Count && _visible.Contains(index) ? _bubbles[index] : null;
+
+    /// <summary>The bubble's square on screen, in physical pixels, for anchoring its hover card.</summary>
+    public ScreenRect BubbleRect(int index)
+    {
+        if (VisibleBubble(index) == null) return default;
+        int yTop = (_height - _bubblePx) / 2;
+        int x = _padX;
+        foreach (int i in _visible.OrderBy(i => i))
+        {
+            if (i == index) return new ScreenRect(_glass.L + x, _glass.T + yTop, _glass.L + x + _bubblePx, _glass.T + yTop + _bubblePx);
+            x += _bubblePx + _gap;
+        }
+        return default;
+    }
+
+    /// <summary>Which visible bubble (by tracker index) lies under a client point, or -1 for the glass/padding between bubbles.</summary>
+    int BubbleAt(int x, int y)
+    {
+        int yTop = (_height - _bubblePx) / 2;
+        if (y < yTop || y >= yTop + _bubblePx) return -1;
+        int pos = _padX;
+        foreach (int i in _visible.OrderBy(i => i))
+        {
+            if (x >= pos && x < pos + _bubblePx) return i;
+            pos += _bubblePx + _gap;
+        }
+        return -1;
+    }
+
     /// <summary>Called when the settings panel saved or the poller got a reading.</summary>
     public void Wake() => PluginApp.WakeAnimation();
 
@@ -244,18 +281,6 @@ sealed unsafe class IslandWindow : IDisposable
                 if (_bubbles[i].Active) return true;
             return false;
         }
-    }
-
-    public string Describe()
-    {
-        var sb = new System.Text.StringBuilder();
-        foreach (var b in _bubbles)
-        {
-            if (!_visible.Contains(b.Tracker.Index)) continue;
-            if (sb.Length > 0) sb.Append("\n\n");
-            sb.Append(PluginApp.Describe(b.Tracker.Config, b.Tracker.Source));
-        }
-        return sb.Length > 0 ? sb.ToString() : "Usage Bubbles — no accounts shown on the island";
     }
 
     // ---------------------------------------------------------------- painting
@@ -360,13 +385,41 @@ sealed unsafe class IslandWindow : IDisposable
             case WM_LBUTTONDOWN:
             case WM_LBUTTONUP:
                 return 0;
-            case WM_RBUTTONUP:
-                Tip.Hide();
-                PluginApp.ShowIslandMenu(me, 0, 0);
+            case WM_MOUSEMOVE:
+                if (!me._tracking)
+                {
+                    me._tracking = true;
+                    var track = new TRACKMOUSEEVENT { Size = (uint)sizeof(TRACKMOUSEEVENT), Flags = TME_LEAVE, Hwnd = h };
+                    TrackMouseEvent(&track);
+                }
+                int hit = me.BubbleAt((short)(l & 0xFFFF), (short)((l >> 16) & 0xFFFF));
+                if (hit != me._hoverBubble)
+                {
+                    me._hoverBubble = hit;
+                    KillTimer(h, HoverTimer);
+                    PluginApp.HideTooltip(me);
+                    if (hit >= 0) SetTimer(h, HoverTimer, HoverDelay, 0);
+                }
                 return 0;
-            case WM_NOTIFY:
-                var n = (NMTTDISPINFO*)l;
-                if (n->Code == TTN_GETDISPINFO) n->Text = Tip.Text(me.Describe());
+            case WM_MOUSELEAVE:
+                me._tracking = false;
+                me._hoverBubble = -1;
+                KillTimer(h, HoverTimer);
+                PluginApp.HideTooltip(me);
+                return 0;
+            case WM_TIMER:
+                if (w == HoverTimer)
+                {
+                    KillTimer(h, HoverTimer);
+                    if (me._hoverBubble >= 0) PluginApp.ShowTooltip(me, me._hoverBubble);
+                    return 0;
+                }
+                break;
+            case WM_RBUTTONUP:
+                me._hoverBubble = -1;
+                KillTimer(h, HoverTimer);
+                PluginApp.HideTooltip(me);
+                PluginApp.ShowIslandMenu(me, 0, 0);
                 return 0;
         }
         return DefWindowProc(h, msg, w, l);
@@ -374,7 +427,7 @@ sealed unsafe class IslandWindow : IDisposable
 
     public void Dispose()
     {
-        Tip.Remove(_hwnd);
+        PluginApp.HideTooltip(this);
         All.Remove(_hwnd);
         FreeCanvas();
         FreeCaptureCanvas();

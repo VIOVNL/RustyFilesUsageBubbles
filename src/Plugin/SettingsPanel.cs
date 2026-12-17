@@ -263,11 +263,8 @@ sealed unsafe class SettingsPanel
             bool hot = IsHot(Act.Account, t.Index);
             if (hot) p.Box(M + 4, ry, CW - 8, 40, 7, c.Well);
             bool on = !PluginApp.Config.IsHidden(t.Config);
-            // provider badge: a coloured circle with the provider's initial
-            uint badge = t.Config.Provider switch { Provider.Claude => 0xD97757, Provider.Codex => 0x10A37F, _ => 0x6B7280 };
-            p.Box(M + 16, ry + 9, 22, 22, 11, badge);
-            string initial = t.Config.Provider switch { Provider.Claude => "C", Provider.Codex => "X", _ => "O" };
-            p.Strong(initial, M + 16, ry + 20, 22, 0xFFFFFF, Align.Centre);
+            // provider logo badge (Lobe Icons, the same marks UsageBubbles draws on its bubbles)
+            p.Logo(M + 27, ry + 20, 11, t.Config.Provider, PluginApp.Look.Dark);
             p.Text(t.Config.FullName, M + 48, ry + 14, 240, on ? c.Ink : c.Soft);
             p.Small(PluginApp.DescribeShort(t.Source), M + 48, ry + 29, 240, c.Soft);
             Switch(p, c, W - M - 16 - 42, ry + 20, on);

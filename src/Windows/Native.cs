@@ -206,6 +206,7 @@ static unsafe partial class Native
     [LibraryImport(Plus)] public static partial int GdipSetSmoothingMode(nint g, int m);
     [LibraryImport(Plus)] public static partial int GdipSetPixelOffsetMode(nint g, int m);
     [LibraryImport(Plus)] public static partial int GdipTranslateWorldTransform(nint g, float x, float y, int order);
+    [LibraryImport(Plus)] public static partial int GdipResetWorldTransform(nint g);
     [LibraryImport(Plus)] public static partial int GdipScaleWorldTransform(nint g, float x, float y, int order);
     [LibraryImport(Plus)] public static partial int GdipCreateSolidFill(uint argb, nint* b);
     [LibraryImport(Plus)] public static partial int GdipDeleteBrush(nint b);

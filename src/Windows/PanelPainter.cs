@@ -92,6 +92,31 @@ sealed unsafe class PanelPainter
         GdipDeletePath(path);
     }
 
+    /// <summary>
+    /// A provider logo in a round badge, using the same Lobe Icons marks as UsageBubbles' bubbles: Claude is white on orange;
+    /// Codex and OpenCode are drawn in the theme's ink on a light disc in dark mode and reversed in light mode.
+    /// </summary>
+    public void Logo(float cx, float cy, float r, Provider provider, bool dark)
+    {
+        uint bg = provider == Provider.Claude ? 0xD97757u : dark ? 0xFFFFFFu : 0x16181Cu;
+        uint mark = provider == Provider.Claude ? 0xFFFFFFu : dark ? 0x16181Cu : 0xFFFFFFu;
+        GdipResetWorldTransform(_graphics);
+        nint b;
+        GdipCreateSolidFill(0xFF000000 | bg, &b);
+        float px = cx * _scale, py = cy * _scale, pr = r * _scale;
+        GdipFillEllipse(_graphics, b, px - pr, py - pr, pr * 2, pr * 2);
+        GdipDeleteBrush(b);
+        float s = r * 1.42f / 24f * _scale;
+        GdipResetWorldTransform(_graphics);
+        GdipTranslateWorldTransform(_graphics, px - 12f * s, py - 12f * s, 0);
+        GdipScaleWorldTransform(_graphics, s, s, 0);
+        nint brush, path = Logos.Get(provider);
+        GdipCreateSolidFill(0xFF000000 | mark, &brush);
+        GdipFillPath(_graphics, brush, path);
+        GdipDeleteBrush(brush);
+        GdipResetWorldTransform(_graphics);
+    }
+
     public void ClipX(float from, float to) => GdipSetClipRect(_graphics, Px(from), 0, Math.Max(0, Px(to) - Px(from)), _h, 0);
 
     public void NoClip() => GdipResetClip(_graphics);
