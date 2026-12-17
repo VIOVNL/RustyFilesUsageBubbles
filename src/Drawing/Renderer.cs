@@ -112,6 +112,7 @@ static unsafe class Renderer
 
         // plans without a weekly limit show the 5-hour one in the main circle
         Limit? main = r.Main(now) ?? r.Five?.At(now), inner = r.Week != null && s.ShowFiveHour ? r.Five?.At(now) : null;
+        if (s.SwapLimits && main is not null && inner is not null) (main, inner) = (inner, main);
         if (main is not { } m)
         {
             Bubble(g, 50, 47, 4, 0, t.Unknown, face, tint, 2.5f);

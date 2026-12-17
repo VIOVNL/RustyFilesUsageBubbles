@@ -40,6 +40,9 @@ sealed class Settings
     /// <summary>Shows the 5-hour limit as a second bubble inside the circle.</summary>
     public bool ShowFiveHour { get; set; } = true;
 
+    /// <summary>Puts the 5-hour limit in the big circle and the weekly limit in the small bubble inside it.</summary>
+    public bool SwapLimits { get; set; }
+
     /// <summary>Seconds between two checks for new usage.</summary>
     public int UpdateSeconds { get; set; } = 5;
     public ThemeChoice Theme { get; set; }

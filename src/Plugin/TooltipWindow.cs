@@ -271,13 +271,15 @@ sealed unsafe class TooltipWindow : IDisposable
         var r = b.Tracker.Source.Current;
         bool dark = PluginApp.Look.Dark;
 
-        var month = r.Month?.At(now);
-        var week = r.Week?.At(now);
-        var five = r.Five?.At(now);
         var limits = new List<(string Label, Limit Value)>(3);
-        if (month is { } mo) limits.Add(("Monthly", mo));
-        if (week is { } we) limits.Add(("Weekly", we));
-        if (five is { } fi) limits.Add(("5-hour", fi));
+        if (r.Month?.At(now) is { } month) limits.Add(("Monthly", month));
+        if (r.Week?.At(now) is { } week) limits.Add(("Weekly", week));
+        if (r.Five?.At(now) is { } five) limits.Add(("5-hour", five));
+        if (s.SwapLimits)
+        {
+            int weekly = limits.FindIndex(l => l.Label == "Weekly"), fiveHour = limits.FindIndex(l => l.Label == "5-hour");
+            if (weekly >= 0 && fiveHour >= 0) (limits[weekly], limits[fiveHour]) = (limits[fiveHour], limits[weekly]);
+        }
 
         // centered header: provider logo + account name
         string name = cfg.Name.Length > 0 ? cfg.Name : ProviderName(cfg.Provider);

@@ -26,9 +26,9 @@ sealed unsafe class SettingsPanel
     const string ClassName = "RustyFilesUsageBubblesPanel";
     const float W = 392, M = 14, CW = W - 2 * M; // logical px at 100 %
     const float BarX = M + 20, BarW = CW - 40, BarH = 24;
-    const float FixedNoAccounts = 678f; // everything above and below the accounts card, checked against the layout below
+    const float FixedNoAccounts = 744f; // everything above and below the accounts card, checked against the layout below
 
-    enum Act { Close, ToggleFive, Account, Less, More, Refresh, OpenUsage, ThemeChoice, Material, Reset, Swatch, Handle1, Handle2, Startup }
+    enum Act { Close, ToggleFive, ToggleSwap, Account, Less, More, Refresh, OpenUsage, ThemeChoice, Material, Reset, Swatch, Handle1, Handle2, Startup }
     readonly record struct Hit(Act Act, int Arg, float X, float Y, float W, float H)
     {
         public bool Has(float x, float y) => x >= X && x < X + W && y >= Y && y < Y + H;
@@ -158,6 +158,9 @@ sealed unsafe class SettingsPanel
         // Show the 5-hour limit card
         _hits.Add(new Hit(Act.ToggleFive, 0, M, y, CW, 58));
         y += 58 + 8;
+        // Swap the 5-hour and weekly limits card
+        _hits.Add(new Hit(Act.ToggleSwap, 0, M, y, CW, 58));
+        y += 58 + 8;
 
         // Accounts card
         float accY = y;
@@ -239,6 +242,13 @@ sealed unsafe class SettingsPanel
         p.Text("Show the 5-hour limit", M + 16, y + 21, 250, c.Ink);
         p.Small("For accounts that have one", M + 16, y + 39, 250, c.Soft);
         Switch(p, c, W - M - 16 - 42, y + 29, s.ShowFiveHour);
+        y += 58 + 8;
+
+        // ---- swap the 5-hour and weekly limits
+        Card(p, c, M, y, CW, 58);
+        p.Text("Swap 5-hour and weekly", M + 16, y + 21, 250, c.Ink);
+        p.Small("Put 5-hour in the big circle", M + 16, y + 39, 250, c.Soft);
+        Switch(p, c, W - M - 16 - 42, y + 29, s.SwapLimits);
         y += 58 + 8;
 
         // ---- accounts
@@ -423,6 +433,10 @@ sealed unsafe class SettingsPanel
             case Act.Close: Close(); return;
             case Act.ToggleFive:
                 s.ShowFiveHour = !s.ShowFiveHour;
+                PluginApp.UsageSettingsChanged(save: true);
+                break;
+            case Act.ToggleSwap:
+                s.SwapLimits = !s.SwapLimits;
                 PluginApp.UsageSettingsChanged(save: true);
                 break;
             case Act.Account:

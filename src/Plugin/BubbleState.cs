@@ -58,7 +58,7 @@ sealed unsafe class BubbleState
     {
         var old = _settings;
         bool resized = px != Px || dip != Dip;
-        bool recoloured = dark != _dark || old.ShowFiveHour != settings.ShowFiveHour || old.OrangeFrom != settings.OrangeFrom
+        bool recoloured = dark != _dark || old.ShowFiveHour != settings.ShowFiveHour || old.SwapLimits != settings.SwapLimits || old.OrangeFrom != settings.OrangeFrom
             || old.RedFrom != settings.RedFrom || old.Green != settings.Green || old.Orange != settings.Orange || old.Red != settings.Red;
         Px = px;
         Dip = dip;
@@ -108,7 +108,8 @@ sealed unsafe class BubbleState
                     if (d.Five == five) d.To = after.Value;
                 return true;
             }
-            int bowl = five && _shown.Week != null ? 1 : 0;
+            bool swap = _settings.SwapLimits && _settings.ShowFiveHour && _shown.Week != null && _shown.Five != null;
+            int bowl = swap ? (five ? 0 : 1) : five && _shown.Week != null ? 1 : 0;
             if (rise < SmallestRise || !DropsAllowed || (bowl == 0 ? _picture.Main : _picture.Inner).R == 0)
             {
                 _rain.Drops.RemoveAll(d => d.Five == five);
