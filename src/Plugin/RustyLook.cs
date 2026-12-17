@@ -135,7 +135,9 @@ sealed record RustyLook
     public uint FillRgb { get; init; }
     /// <summary>The background's final opacity: 1, or the Dock's opacity override (0..1).</summary>
     public float FillAlpha { get; init; }
-    /// <summary>How much of the blurred backdrop is replaced by the palette colour (0..1) for blur materials.</summary>
+    /// <summary>The colour the blurred backdrop is tinted towards (dark glass is darker than the Dock's light/glass fill).</summary>
+    public uint MaterialTintRgb { get; init; }
+    /// <summary>How much of the blurred backdrop is replaced by the tint colour (0..1) for blur materials.</summary>
     public float MaterialTint { get; init; }
     /// <summary>Blur radius in Dock units (times the side-island unit) for the blur materials.</summary>
     public float BlurUnits { get; init; }
@@ -222,14 +224,17 @@ sealed record RustyLook
         }
 
         // How each material treats the captured backdrop: blur radius (Dock units) and how strongly it is tinted towards the theme.
+        // Dark glass leans towards near-black (RustyFiles' dark glass sits slightly darker than what is behind it), not
+        // towards the lighter fallback fill: the pill's interior must stay dark with light only along the rim.
         float tint = material switch
         {
-            IslandMaterial.Glass => dark ? 0.20f : 0.28f,
-            IslandMaterial.Acrylic => dark ? 0.36f : 0.44f,
+            IslandMaterial.Glass => dark ? 0.26f : 0.34f,
+            IslandMaterial.Acrylic => dark ? 0.38f : 0.45f,
             IslandMaterial.Mica => dark ? 0.56f : 0.62f,
             IslandMaterial.MicaAlt => dark ? 0.46f : 0.54f,
             _ => 1.0f
         };
+        uint tintRgb = follows ? rgb : dark ? 0x101013u : 0xF7F7FAu;
         float blur = material switch
         {
             IslandMaterial.Glass => 12f,
@@ -249,6 +254,7 @@ sealed record RustyLook
             FillRgb = rgb,
             FillAlpha = opacity,
             FallbackAlpha = fallback,
+            MaterialTintRgb = tintRgb,
             MaterialTint = tint,
             BlurUnits = blur,
             TextRgb = text,

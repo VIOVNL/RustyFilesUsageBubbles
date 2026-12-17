@@ -85,12 +85,12 @@ static class SelfTest
         var dark = RustyLook.Compute(plain, systemDark: true, dockFound: true);
         Eq(dark.FillRgb, 0x1C1C1Eu, "look: dark fill rgb");
         Eq(dark.Material, IslandMaterial.Glass, "look: dock islands default to Glass (HyperGlass)");
-        Check(Math.Abs(dark.MaterialTint - 0.20f) < 0.001f && Math.Abs(dark.BlurUnits - 12f) < 0.001f, "look: glass tint 0.20 and 12-unit blur");
+        Check(Math.Abs(dark.MaterialTint - 0.26f) < 0.001f && Math.Abs(dark.BlurUnits - 12f) < 0.001f && dark.MaterialTintRgb == 0x101013u, "look: dark glass tint 0.26 towards 101013 and 12-unit blur");
         Check(Math.Abs(dark.FillAlpha - 1f) < 0.001f, "look: glass backdrop opacity full by default");
         Check(Math.Abs(dark.FallbackAlpha - 0.72f) < 0.001f, "look: dark fallback alpha 0.72");
         var light = RustyLook.Compute(plain, systemDark: false, dockFound: true);
         Eq(light.FillRgb, 0xF5F5F7u, "look: light fill rgb");
-        Check(Math.Abs(light.MaterialTint - 0.28f) < 0.001f, "look: light glass tint 0.28");
+        Check(Math.Abs(light.MaterialTint - 0.34f) < 0.001f, "look: light glass tint 0.34");
         Check(Math.Abs(light.FallbackAlpha - 0.78f) < 0.001f, "look: light fallback alpha 0.78");
 
         var opaque = RustySettings.Parse("dock_opaque = true\n");

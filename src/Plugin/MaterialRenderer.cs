@@ -68,20 +68,15 @@ sealed unsafe class MaterialRenderer
         BoxBlur(_small, _tmp, _sw, _sh, radius, 3);
 
         // Upsample, tone/tint and keep a little saturation so colours behind show through the glass.
-        uint tint = look.FillRgb;
+        uint tint = look.MaterialTintRgb;
         float tr = ((tint >> 16) & 0xFF) / 255f, tg = ((tint >> 8) & 0xFF) / 255f, tb = (tint & 0xFF) / 255f;
         float mix = look.MaterialTint;
         float sat = look.Material switch
         {
-            IslandMaterial.Glass => 1.18f,
+            IslandMaterial.Glass => 1.14f,
             IslandMaterial.MicaAlt => 1.08f,
             IslandMaterial.Acrylic => 1.05f,
             _ => 1.0f
-        };
-        float light = look.Material switch
-        {
-            IslandMaterial.Glass => look.Dark ? 0.02f : 0.05f,
-            _ => 0f
         };
         for (int y = 0; y < h; y++)
         {
@@ -103,9 +98,9 @@ sealed unsafe class MaterialRenderer
                 b = (b * (1 - wy) + ((p10 & 0xFF) * (1 - wx) + (p11 & 0xFF) * wx) * wy) / 255f;
                 // saturation around luma
                 float luma = 0.2126f * r + 0.7152f * g + 0.0722f * b;
-                r = Math.Clamp(luma + (r - luma) * sat + light, 0f, 1f);
-                g = Math.Clamp(luma + (g - luma) * sat + light, 0f, 1f);
-                b = Math.Clamp(luma + (b - luma) * sat + light, 0f, 1f);
+                r = Math.Clamp(luma + (r - luma) * sat, 0f, 1f);
+                g = Math.Clamp(luma + (g - luma) * sat, 0f, 1f);
+                b = Math.Clamp(luma + (b - luma) * sat, 0f, 1f);
                 // tint towards the RustyFiles palette colour
                 r = r * (1 - mix) + tr * mix;
                 g = g * (1 - mix) + tg * mix;
@@ -130,22 +125,14 @@ sealed unsafe class MaterialRenderer
 
         float rimStrength = look.Material switch
         {
-            IslandMaterial.Glass => look.Dark ? 0.30f : 0.16f,
-            IslandMaterial.MicaAlt => look.Dark ? 0.20f : 0.12f,
-            IslandMaterial.Acrylic => look.Dark ? 0.18f : 0.11f,
-            IslandMaterial.Mica => look.Dark ? 0.15f : 0.10f,
-            _ => look.Dark ? 0.12f : 0.08f
+            IslandMaterial.Glass => look.Dark ? 0.34f : 0.18f,
+            IslandMaterial.MicaAlt => look.Dark ? 0.24f : 0.14f,
+            IslandMaterial.Acrylic => look.Dark ? 0.22f : 0.13f,
+            IslandMaterial.Mica => look.Dark ? 0.19f : 0.12f,
+            _ => look.Dark ? 0.15f : 0.10f
         };
         float rimTarget = look.Dark ? 1f : 0f;
-        float sheenStrength = look.Material switch
-        {
-            IslandMaterial.Glass => look.Dark ? 0.075f : 0.06f,
-            IslandMaterial.Acrylic => look.Dark ? 0.045f : 0.035f,
-            IslandMaterial.MicaAlt => look.Dark ? 0.05f : 0.04f,
-            IslandMaterial.Mica => look.Dark ? 0.03f : 0.025f,
-            _ => look.Dark ? 0.025f : 0.015f
-        };
-        float shadeStrength = look.Dark ? 0.13f : 0.07f;
+        float shadeStrength = look.Dark ? 0.10f : 0.06f;
 
         for (int y = 0; y < h; y++)
         {
@@ -175,22 +162,17 @@ sealed unsafe class MaterialRenderer
                     cr = tr; cg = tg; cb = tb;
                 }
 
-                // soft gloss across the top third and a quiet inner shade at the bottom, so the pill reads as glass
-                float sheen = sheenStrength * Math.Clamp(top / 0.45f, 0f, 1f);
-                if (sheen > 0f)
-                {
-                    cr += (1f - cr) * sheen;
-                    cg += (1f - cg) * sheen;
-                    cb += (1f - cb) * sheen;
-                }
+                // only a quiet inner shade at the bottom; no white wash across the interior, so the pill stays as dark as the
+                // Dock's own glass and catches light only along its rim
                 float shade = shadeStrength * Math.Clamp(bottom / 0.28f, 0f, 1f);
                 cr *= 1f - shade; cg *= 1f - shade; cb *= 1f - shade;
 
-                // bright rim just inside the edge, strongest at the top
-                float band = Math.Clamp(1f + dist / rimW, 0f, 1f);
+                // bright rim just inside the edge, strongest and a little wider at the top, like a glass edge
+                float bandTop = rimW * (0.75f + 0.65f * top);
+                float band = Math.Clamp(1f + dist / bandTop, 0f, 1f);
                 if (band > 0f)
                 {
-                    float ra = band * rimStrength * (0.55f + 0.45f * top) * cov;
+                    float ra = band * rimStrength * (0.50f + 0.50f * top) * cov;
                     cr += (rimTarget - cr) * ra;
                     cg += (rimTarget - cg) * ra;
                     cb += (rimTarget - cb) * ra;
