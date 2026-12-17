@@ -38,7 +38,7 @@ sealed unsafe class IslandWindow : IDisposable
 
     // the backdrop material
     readonly MaterialRenderer _material = new();
-    bool _captureAllowed, _screenshotMode;
+    bool _captureAllowed;
 
     // the layered window's canvas
     nint _dc, _dib, _old;
@@ -63,8 +63,10 @@ sealed unsafe class IslandWindow : IDisposable
         All[_hwnd] = this;
         // Our own window must never appear in the capture it takes of what is behind it. On older Windows without this API the
         // island falls back to the plain translucent fill instead of feeding its own pixels back into the blur.
-        _screenshotMode = Environment.GetEnvironmentVariable("RFUB_SCREENSHOT") == "1";
-        _captureAllowed = _screenshotMode || SetWindowDisplayAffinity(_hwnd, WDA_EXCLUDEFROMCAPTURE) != 0;
+        // Check that the OS supports excluding this window from capture (Windows 10 2004+); leave it capturable normally so
+        // the island still appears in the user's screenshots and screen recordings. It is excluded only for the instant of a capture.
+        _captureAllowed = SetWindowDisplayAffinity(_hwnd, WDA_EXCLUDEFROMCAPTURE) != 0;
+        if (_captureAllowed) SetWindowDisplayAffinity(_hwnd, 0); // WDA_NONE
         Tip.Add(_hwnd);
     }
 
@@ -173,9 +175,6 @@ sealed unsafe class IslandWindow : IDisposable
     public void RefreshBackground()
     {
         if (!Visible || !_captureAllowed || !_look.Blurred || _width <= 0 || _height <= 0) return;
-        // In screenshot mode the window is not excluded from capture, so only the initial (hidden-window) capture is used; this
-        // lets verification screenshots show the real material without the island feeding on itself.
-        if (_screenshotMode && Visible) return;
         if (CaptureAndProcess())
         {
             Render();
@@ -190,7 +189,10 @@ sealed unsafe class IslandWindow : IDisposable
         if (_capDc == 0) return false;
         nint screen = GetDC(0);
         if (screen == 0) return false;
+        // Exclude just this window for the BitBlt so it never captures itself, then make it capturable again for the user.
+        SetWindowDisplayAffinity(_hwnd, WDA_EXCLUDEFROMCAPTURE);
         int ok = BitBlt(_capDc, 0, 0, _width, _height, screen, _glass.L, _glass.T, SRCCOPY | CAPTUREBLT);
+        SetWindowDisplayAffinity(_hwnd, 0); // WDA_NONE
         ReleaseDC(0, screen);
         if (ok == 0) { _material.Invalidate(); return false; }
         GdiFlush();
